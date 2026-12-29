@@ -183,6 +183,25 @@ const SITES = [
     signalPrefix: "brazino2f:",
     calibKey: "brazino777.bet.br|pragmatic-roulette",
   },
+  {
+    dir: "extension-1win-cruzamento-2f",
+    filePrefix: "onewin2f",
+    Pascal: "OneWin2f",
+    brandTitle: "1win",
+    tableId: 237,
+    mesaUrl:
+      "https://1wldzp.life/pt/casino/play/v_pragmatic:1winportugueseroulette",
+    hosts: ["www.1wldzp.life", "1wldzp.life"],
+    hostnameRe: String.raw`1wldzp\.life`,
+    isHostBody: `return host === "1wldzp.life" || host.endsWith(".1wldzp.life");`,
+    isRoulettePathBody: `return /v_pragmatic:1winportugueseroulette/i.test(path) || /1winportugueseroulette|portuguese[-_]?roulette|roleta[-_]?portuguesa/i.test(path);`,
+    panelPathBody: `return /v_pragmatic:1winportugueseroulette/i.test(path) || /1winportugueseroulette|portuguese[-_]?roulette|roleta[-_]?portuguesa|roulette|pragmatic|casino/i.test(path);`,
+    gameLabel: "1win Portuguese Roulette",
+    npmBuild: "extension:1win2f:build",
+    strategy: "onewin2fcruzamento",
+    signalPrefix: "onewin2f:",
+    calibKey: "1wldzp.life|pragmatic-roulette",
+  },
 ];
 
 const COPY_AS_IS = new Set([
@@ -306,6 +325,17 @@ function rewriteExtensionShell(content, site) {
   c = c.replaceAll("https://ice.bet.br/", `https://${site.hosts[1]}/`);
   c = c.replaceAll("ice.bet.br", site.hosts[1]);
   c = c.replaceAll("www.ice.bet.br", site.hosts[0]);
+  if (site.mesaUrl) {
+    const mesaNoProto = site.mesaUrl.replace(/^https?:\/\//, "");
+    c = c.replaceAll(
+      `${site.hosts[1]}/liveroulettea-pragmaticexternal`,
+      mesaNoProto,
+    );
+    c = c.replaceAll(
+      `${site.hosts[0]}/liveroulettea-pragmaticexternal`,
+      mesaNoProto,
+    );
+  }
 
   c = c.replaceAll("Roulette 2 Extra Time", site.gameLabel);
   c = c.replace(new RegExp(`${UPPER}_DEFAULT_TABLE_ID = \\d+`), `${UPPER}_DEFAULT_TABLE_ID = ${tableId}`);
@@ -529,14 +559,19 @@ URL: ${site.mesaUrl || "(abrir mesa manualmente)"}
 - Empate fecha indicação; chave **sem gale** e **sem clique** (observação)
 - Gráfico run-up / drawdown; contadores OK/ERR
 
+## Instalação
+
+1. Gerar o motor: \`npm run ${site.npmBuild}\`
+2. Chrome → \`chrome://extensions\` → Modo de programador → Carregar sem compactação
+3. Escolher a pasta \`${site.dir}/\`
+4. Abrir ${site.mesaUrl || "a mesa no operador"} e usar o painel / popup
+
 ## Build
 
 \`\`\`bash
 npm run extension:2f:sync
 npm run ${site.npmBuild}
 \`\`\`
-
-Chrome → \`chrome://extensions\` → Carregar sem compactação → pasta \`${site.dir}/\`
 `,
   );
 }
@@ -553,7 +588,7 @@ function cleanOutDir(outDir, site) {
     if (
       name.endsWith(".bak") ||
       name.endsWith(".old") ||
-      (/^(kto2f|golde2f|bn2f|loto2f|reals2f|sportingbet2f|ice2f)-/.test(name) &&
+      (/^(kto2f|golde2f|bn2f|loto2f|reals2f|sportingbet2f|ultra2f|brazino2f|onewin2f|ice2f)-/.test(name) &&
         !name.startsWith(site.filePrefix))
     ) {
       fs.unlinkSync(full);
@@ -632,6 +667,10 @@ function ensurePackageScripts() {
       "npx --yes esbuild extension-ultra-cruzamento-2f/ultra2f-strategy-entry.ts --bundle --format=iife --global-name=SinglestakeUltra2f --outfile=extension-ultra-cruzamento-2f/ultra2f-engine.js --platform=browser --target=chrome110 --alias:@=./src",
     "extension:brazino2f:build":
       "npx --yes esbuild extension-brazino777-cruzamento-2f/brazino2f-strategy-entry.ts --bundle --format=iife --global-name=SinglestakeBrazino2f --outfile=extension-brazino777-cruzamento-2f/brazino2f-engine.js --platform=browser --target=chrome110 --alias:@=./src",
+    "extension:1win2f:setup":
+      "node scripts/sync-all-cruzamento-2f-from-ice.mjs 1win",
+    "extension:1win2f:build":
+      "npx --yes esbuild extension-1win-cruzamento-2f/onewin2f-strategy-entry.ts --bundle --format=iife --global-name=SinglestakeOneWin2f --outfile=extension-1win-cruzamento-2f/onewin2f-engine.js --platform=browser --target=chrome110 --alias:@=./src",
   };
   let changed = false;
   for (const [k, v] of Object.entries(defs)) {
@@ -676,6 +715,7 @@ const builds = filterArg
       "extension:sportingbet2f:build",
       "extension:ultra2f:build",
       "extension:brazino2f:build",
+      "extension:1win2f:build",
     ];
 
 for (const b of [...new Set(builds)]) {
