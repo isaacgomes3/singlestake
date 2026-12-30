@@ -383,5 +383,9 @@ ice2fSaveBtn?.addEventListener("click", async () => {
   await loadStatus();
 });
 
+if (window !== window.top) {
+  document.documentElement.classList.add("embedded");
+}
+
 loadStatus();
 setInterval(loadStatus, 3000);
