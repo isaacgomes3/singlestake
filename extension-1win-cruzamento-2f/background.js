@@ -31,46 +31,56 @@ chrome.runtime.onInstalled.addListener((details) => {
     void setStoredMode(GOG.DEFAULT_MODE);
     void chrome.storage.local.set({ gogOneWin2fAutopilotEnabled: false });
   }
-  void ensureOneWin2fPanelOnOpenTabs();
+  void ensureOneWin2fConfigOnOpenTabs();
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  void ensureOneWin2fPanelOnOpenTabs();
+  void ensureOneWin2fConfigOnOpenTabs();
 });
 
-/** Janela fixa do painel ICE 3F (não fecha ao clicar na mesa). */
-let onewin2fPanelWindowId = null;
-
-async function openOrFocusOneWin2fPanel() {
-  if (onewin2fPanelWindowId != null) {
-    try {
-      const existing = await chrome.windows.get(onewin2fPanelWindowId);
-      if (existing?.id != null) {
-        await chrome.windows.update(existing.id, { focused: true });
-        return;
-      }
-    } catch {
-      onewin2fPanelWindowId = null;
-    }
+async function findOneWin2fRouletteTabId(preferredTab) {
+  if (preferredTab?.id != null && isOneWin2fRoulettePageUrl(preferredTab.url)) {
+    return preferredTab.id;
   }
-
-  const url = chrome.runtime.getURL("popup.html");
-  const win = await chrome.windows.create({
-    url,
-    type: "popup",
-    width: 400,
-    height: 720,
-    focused: true,
-  });
-  onewin2fPanelWindowId = win?.id ?? null;
+  try {
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const active = activeTabs[0];
+    if (active?.id != null && isOneWin2fRoulettePageUrl(active.url)) return active.id;
+  } catch {
+    /* ignore */
+  }
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (tab.id != null && isOneWin2fRoulettePageUrl(tab.url)) return tab.id;
+  }
+  return preferredTab?.id != null && isOneWin2fHost(preferredTab.url) ? preferredTab.id : null;
 }
 
-chrome.action.onClicked.addListener(() => {
-  void openOrFocusOneWin2fPanel();
-});
+async function showOneWin2fConfigPanel(preferredTab) {
+  const tabId = await findOneWin2fRouletteTabId(preferredTab);
+  if (tabId == null) {
+    await chrome.tabs.create({
+      url: "https://1wldzp.life/pt/casino/play/v_pragmatic:1winportugueseroulette",
+    });
+    return;
+  }
+  await ensureOneWin2fConfigOnTab(tabId);
+  try {
+    await chrome.tabs.sendMessage(tabId, { kind: "onewin2f-config-show" }, { frameId: 0 });
+  } catch {
+    /* content script ainda a montar */
+  }
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true });
+    await chrome.tabs.update(tabId, { active: true });
+  } catch {
+    /* aba fechada */
+  }
+}
 
-chrome.windows.onRemoved.addListener((windowId) => {
-  if (windowId === onewin2fPanelWindowId) onewin2fPanelWindowId = null;
+chrome.action.onClicked.addListener((tab) => {
+  void showOneWin2fConfigPanel(tab);
 });
 
 const ONEWIN2F_DEFAULT_TABLE_ID = 237;
@@ -98,30 +108,30 @@ function isOneWin2fRoulettePageUrl(url) {
   }
 }
 
-async function ensureOneWin2fPanelOnTab(tabId) {
+async function ensureOneWin2fConfigOnTab(tabId) {
   if (tabId == null) return;
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!isOneWin2fRoulettePageUrl(tab.url)) return;
     const live = await chrome.tabs
-      .sendMessage(tabId, { kind: "onewin2f-panel-ping" })
+      .sendMessage(tabId, { kind: "onewin2f-config-ping" }, { frameId: 0 })
       .then((r) => r?.ok === true)
       .catch(() => false);
     if (live) return;
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["content-onewin2f-panel.js"],
+      files: ["content-onewin2f-config.js"],
     });
   } catch {
     /* aba restrita */
   }
 }
 
-async function ensureOneWin2fPanelOnOpenTabs() {
+async function ensureOneWin2fConfigOnOpenTabs() {
   const tabs = await chrome.tabs.query({});
   for (const tab of tabs) {
     if (tab.id != null && isOneWin2fRoulettePageUrl(tab.url)) {
-      await ensureOneWin2fPanelOnTab(tab.id);
+      await ensureOneWin2fConfigOnTab(tab.id);
     }
   }
 }
@@ -133,7 +143,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     isOneWin2fRoulettePageUrl(url)
   ) {
     registerMesaTab(ONEWIN2F_DEFAULT_TABLE_ID, tabId);
-    void ensureOneWin2fPanelOnTab(tabId);
+    void ensureOneWin2fConfigOnTab(tabId);
   }
 });
 
@@ -162,7 +172,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.kind === "set-onewin2f-autopilot") {
     void SinglestakeOneWin2fSignalRunner.setOneWin2fAutopilotEnabled(message.enabled === true).then(async (resp) => {
-      if (message.enabled === true) await ensureOneWin2fPanelOnTab(sender.tab?.id ?? null);
+      if (message.enabled === true) await ensureOneWin2fConfigOnTab(sender.tab?.id ?? null);
       sendResponse(resp);
     });
     return true;
