@@ -196,7 +196,7 @@ assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
   assert.equal(result.reason, "invalid-amount");
   assert.deepEqual(world.clicks, []);
   assert.equal(world.counter, 0);
-  assert.match(world.ui.error, /montante válido/i);
+  assert.match(world.ui.error, /valor da aposta/i);
 }
 
 {
@@ -255,4 +255,25 @@ assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
   assert.deepEqual(world.clicks, ["fill", "aposta"]);
 }
 
-console.log("ok: ciclo Mines refresh → Jogar → montante → APOSTA → espera → conta → refresh → parar");
+{
+  const world = makeWorld({ missing: "jogar" });
+  const result = await MinesCycle.runMinesRound(world.io);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "launch-missing");
+  assert.match(world.ui.error, /Visto: Jogar=/);
+  assert.match(world.ui.error, /frames=/);
+  assert.deepEqual(world.clicks, []);
+}
+
+assert.match(
+  MinesCycle.formatScanDiagnostic({
+    jogar: { text: "Jogar" },
+    amountField: null,
+    apostaBtn: null,
+    cashoutBtn: null,
+    frames: ["0:https://1wldzp.life/ ok", "iframe:https://turbo.spribegaming.com/mines 800x600"],
+  }),
+  /Jogar=sim; campo=não; APOSTA=não/,
+);
+
+console.log("ok: ciclo Mines refresh → Jogar → valor da aposta → APOSTA → espera → conta → refresh → parar");

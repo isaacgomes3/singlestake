@@ -19,9 +19,11 @@
 
   function parseAmount(raw) {
     if (raw == null) return null;
-    const text = String(raw).trim().replace(/\s+/g, "").replace(",", ".");
-    if (!text) return null;
-    const value = Number(text);
+    const text = String(raw).trim().replace(/\s+/g, " ").replace(",", ".");
+    if (!text || /^-/.test(text)) return null;
+    const match = text.match(/(\d+(?:\.\d+)?)/);
+    if (!match) return null;
+    const value = Number(match[1]);
     if (!Number.isFinite(value) || value <= 0) return null;
     return Math.round(value * 100) / 100;
   }
@@ -47,6 +49,17 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  function formatScanDiagnostic(snap) {
+    const jogar = snap?.jogar ? "sim" : "não";
+    const campo = snap?.amountField ? "sim" : "não";
+    const aposta = snap?.apostaBtn ? "sim" : "não";
+    const levantar = snap?.cashoutBtn ? "sim" : "não";
+    const frames = Array.isArray(snap?.frames) && snap.frames.length
+      ? snap.frames.slice(0, 8).join(" | ")
+      : "nenhum";
+    return `Visto: Jogar=${jogar}; campo=${campo}; APOSTA=${aposta}; LEVANTAR=${levantar}; frames=${frames}`;
+  }
+
   async function waitUntil(io, predicate, timeoutMs, intervalMs) {
     const start = io.now();
     while (io.now() - start < timeoutMs) {
@@ -69,7 +82,7 @@
       await io.setUi({
         phase: "error",
         status: STATUS.error,
-        error: "Defina um montante válido antes de apostar.",
+        error: "Defina o valor da aposta antes de apostar.",
       });
       return { ok: false, reason: "invalid-amount", counted: false };
     }
@@ -96,7 +109,7 @@
       await io.setUi({
         phase: "error",
         status: STATUS.error,
-        error: "Ecrã Jogar e tabuleiro do Mines não apareceram. Nada foi clicado.",
+        error: `Ecrã Jogar e tabuleiro do Mines não apareceram. Nada foi clicado. ${formatScanDiagnostic(launch.snap)}`,
       });
       return { ok: false, reason: "launch-missing", counted: false };
     }
@@ -135,7 +148,7 @@
         await io.setUi({
           phase: "error",
           status: STATUS.error,
-          error: "Tabuleiro do Mines não carregou depois de Jogar. Campo da aposta ou APOSTA em falta.",
+          error: `Tabuleiro do Mines não carregou depois de Jogar. Campo da aposta ou APOSTA em falta. ${formatScanDiagnostic(boardWait.snap)}`,
         });
         return { ok: false, reason: "board-missing", counted: false };
       }
@@ -148,7 +161,7 @@
       await io.setUi({
         phase: "error",
         status: STATUS.error,
-        error: "Campo «Aposta USD» não encontrado. Nada foi clicado.",
+        error: `Campo da aposta não encontrado. Nada foi clicado. ${formatScanDiagnostic(snap)}`,
       });
       return { ok: false, reason: "amount-missing", counted: false };
     }
@@ -156,7 +169,7 @@
       await io.setUi({
         phase: "error",
         status: STATUS.error,
-        error: "Botão APOSTA não encontrado. Nada foi clicado.",
+        error: `Botão APOSTA não encontrado. Nada foi clicado. ${formatScanDiagnostic(snap)}`,
       });
       return { ok: false, reason: "aposta-missing", counted: false };
     }
@@ -167,7 +180,7 @@
       await io.setUi({
         phase: "error",
         status: STATUS.error,
-        error: filled?.detail || "Não foi possível preencher o montante.",
+        error: filled?.detail || "Não foi possível preencher o valor da aposta.",
       });
       return { ok: false, reason: "fill-failed", counted: false };
     }
@@ -187,7 +200,7 @@
       await io.setUi({
         phase: "error",
         status: STATUS.error,
-        error: `Montante no jogo (${snap.amountValue ?? "?"}) diferente do definido (${formatAmount(amount)}). APOSTA não foi clicada.`,
+        error: `Valor no jogo (${snap.amountValue ?? "?"}) diferente do definido (${formatAmount(amount)}). APOSTA não foi clicada.`,
       });
       return { ok: false, reason: "amount-mismatch", counted: false };
     }
@@ -276,12 +289,13 @@
     formatAmount,
     amountsEqual,
     isForbiddenClick,
+    formatScanDiagnostic,
     runMinesRound,
     runMinesLoop,
     defaultTimeouts: {
-      poll: 250,
-      launch: 20000,
-      board: 25000,
+      poll: 300,
+      launch: 45000,
+      board: 40000,
       accept: 8000,
       cashout: 60000,
     },

@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "stake37 — 1win Mines entrada",
-  "version": "1.0.0",
-  "description": "Preenche o montante no Mines da 1win, clica Jogar e APOSTA, espera o fim da ronda e actualiza. Não clica nas casas nem em ALEATÓRIO.",
+  "version": "1.0.1",
+  "description": "Preenche o valor da aposta no Mines da 1win, clica Jogar e APOSTA, espera o fim da ronda e actualiza. Não clica nas casas nem em ALEATÓRIO.",
   "permissions": [
     "tabs",
     "storage",
     "scripting",
-    "debugger"
+    "debugger",
+    "webNavigation"
   ],
   "host_permissions": [
     "https://www.1wldzp.life/*",
@@ -17,7 +18,8 @@
     "https://*.spribe.io/*",
     "https://*.spribe.games/*",
     "https://*.spribe.co/*",
-    "https://turbo.spribegaming.com/*"
+    "https://turbo.spribegaming.com/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -42,7 +44,8 @@
         "https://*.spribe.io/*",
         "https://*.spribe.games/*",
         "https://*.spribe.co/*",
-        "https://turbo.spribegaming.com/*"
+        "https://turbo.spribegaming.com/*",
+        "https://*/*"
       ],
       "js": [
         "content-scan.js"

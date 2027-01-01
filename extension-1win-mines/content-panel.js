@@ -130,8 +130,8 @@
     root.innerHTML = `
       <div class="hd">Mines 1win · entrada</div>
       <div class="bd">
-        <label>Montante da aposta (USD)
-          <input data-amount type="text" inputmode="decimal" placeholder="100.00" />
+        <label>Valor da aposta
+          <input data-amount type="text" inputmode="decimal" placeholder="100.00" aria-label="Valor da aposta" />
         </label>
         <div class="stat"><span>Apostas</span><strong data-counter>0</strong></div>
         <div class="row">
@@ -141,7 +141,7 @@
         <div class="status">Estado: <span data-status>parado</span></div>
         <div class="error" data-error></div>
         <div class="note">
-          Depois de actualizar, clica em Jogar (não em Modo demo), preenche o montante e clica em APOSTA.
+          Depois de actualizar, clica em Jogar (não em Modo demo), preenche o valor da aposta e clica em APOSTA.
           Não clica nas casas nem em ALEATÓRIO.
           O Mines da Spribe só activa Levantar depois de abrir pelo menos uma casa.
           Sem abrir casas, Levantar fica em 0.00. No demo Spribe a ronda fechou sozinha após cerca de 35s.

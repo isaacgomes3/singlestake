@@ -93,18 +93,34 @@ async function findMinesTabId(preferredTabId) {
   return null;
 }
 
-async function ensureScanOnTab(tabId) {
+async function listTabFrames(tabId) {
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      files: ["content-scan.js"],
-    });
+    const frames = await chrome.webNavigation.getAllFrames({ tabId });
+    if (Array.isArray(frames) && frames.length) return frames;
   } catch {
-    /* frame ainda a carregar */
+    /* fallback abaixo */
+  }
+  return [{ frameId: 0, url: "" }];
+}
+
+async function readTopIframes(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: () =>
+        [...document.querySelectorAll("iframe")].map((frame) => ({
+          src: frame.src || frame.getAttribute("src") || "",
+          w: Math.round(frame.getBoundingClientRect().width),
+          h: Math.round(frame.getBoundingClientRect().height),
+        })),
+    });
+    return results[0]?.result ?? [];
+  } catch {
+    return [];
   }
 }
 
-function mergeScans(scans) {
+function mergeScans(scans, frameNotes) {
   const list = (scans || []).filter(Boolean);
   const jogar =
     list.find((s) => s.jogar && s.jogar.nearCurrency)?.jogar ||
@@ -129,32 +145,53 @@ function mergeScans(scans) {
     numpad,
     betAccepted,
     roundIdle,
-    frames: list.map((s) => s.href),
+    frames: frameNotes && frameNotes.length ? frameNotes : list.map((s) => s.href),
   };
 }
 
+async function scanOneFrame(tabId, frameId) {
+  await chrome.scripting.executeScript({
+    target: { tabId, frameIds: [frameId] },
+    files: ["content-scan.js"],
+  });
+  const injected = await chrome.scripting.executeScript({
+    target: { tabId, frameIds: [frameId] },
+    func: () => window.__minesScan?.() ?? null,
+  });
+  return injected[0]?.result ?? null;
+}
+
 async function scanTab(tabId) {
-  await ensureScanOnTab(tabId);
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      func: () => window.__minesScan?.() ?? null,
-    });
-    return mergeScans((results || []).map((r) => r.result));
-  } catch (e) {
-    return {
-      jogar: null,
-      boardReady: false,
-      amountField: null,
-      amountValue: null,
-      apostaBtn: null,
-      cashoutBtn: null,
-      numpad: null,
-      betAccepted: false,
-      roundIdle: false,
-      error: e instanceof Error ? e.message : String(e),
-    };
+  const frames = await listTabFrames(tabId);
+  const scans = [];
+  const notes = [];
+  for (const frame of frames) {
+    const label = `${frame.frameId}:${frame.url || "?"}`;
+    try {
+      const result = await scanOneFrame(tabId, frame.frameId);
+      if (result) scans.push(result);
+      notes.push(result ? `${label} ok` : `${label} vazio`);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      notes.push(`${label} sem acesso (${detail.slice(0, 80)})`);
+    }
   }
+
+  if (scans.length === 0) {
+    try {
+      const top = await scanOneFrame(tabId, 0);
+      if (top) scans.push(top);
+    } catch {
+      /* topo também inacessível */
+    }
+  }
+
+  const iframes = await readTopIframes(tabId);
+  for (const iframe of iframes) {
+    if (iframe.src) notes.push(`iframe:${iframe.src} ${iframe.w}x${iframe.h}`);
+  }
+
+  return mergeScans(scans, notes);
 }
 
 async function measureGameIframeOffsetFromTop(tabId, frameHref) {
@@ -393,16 +430,43 @@ async function clickTarget(tabId, target) {
   };
 }
 
+async function cdpInsertText(tabId, text) {
+  const attach = await ensureCdpAttached(tabId);
+  if (!attach.ok) {
+    return { ok: false, detail: `Debugger: ${attach.detail}` };
+  }
+  try {
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "a",
+      code: "KeyA",
+      modifiers: 2,
+      windowsVirtualKeyCode: 65,
+    });
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "a",
+      code: "KeyA",
+      modifiers: 2,
+      windowsVirtualKeyCode: 65,
+    });
+    await chrome.debugger.sendCommand({ tabId }, "Input.insertText", { text });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, detail: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 async function fillAmountOnTab(tabId, amount) {
   const formatted = MinesCycle.formatAmount(amount);
-  if (!formatted) return { ok: false, detail: "Montante inválido" };
+  if (!formatted) return { ok: false, detail: "Valor da aposta inválido" };
 
   let snap = await scanTab(tabId);
   if (MinesCycle.amountsEqual(snap.amountValue, formatted)) {
     return { ok: true, skipped: true };
   }
   if (!snap.amountField) {
-    return { ok: false, detail: "Campo «Aposta USD» não encontrado. Nada foi clicado." };
+    return { ok: false, detail: `Campo da aposta não encontrado. Nada foi clicado. ${MinesCycle.formatScanDiagnostic(snap)}` };
   }
 
   const openPad = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
@@ -417,7 +481,14 @@ async function fillAmountOnTab(tabId, amount) {
     snap = await scanTab(tabId);
   }
   if (!snap.numpad) {
-    return { ok: false, detail: "Teclado do montante não apareceu. APOSTA não foi clicada." };
+    const typed = await cdpInsertText(tabId, formatted);
+    if (!typed.ok) {
+      return { ok: false, detail: typed.detail || "Não foi possível escrever o valor da aposta." };
+    }
+    await sleep(250);
+    snap = await scanTab(tabId);
+    if (MinesCycle.amountsEqual(snap.amountValue, formatted)) return { ok: true };
+    return { ok: false, detail: "Teclado do valor da aposta não apareceu. APOSTA não foi clicada." };
   }
 
   if (snap.numpad.back) {
@@ -433,7 +504,7 @@ async function fillAmountOnTab(tabId, amount) {
     snap = await scanTab(tabId);
     const key = snap.numpad?.digits?.[ch];
     if (!key) {
-      return { ok: false, detail: `Tecla ${ch} do montante não encontrada.` };
+      return { ok: false, detail: `Tecla ${ch} do valor da aposta não encontrada.` };
     }
     const typed = await clickTarget(tabId, { ...key, kind: "numpad" });
     if (!typed.ok) return typed;
@@ -442,7 +513,7 @@ async function fillAmountOnTab(tabId, amount) {
 
   snap = await scanTab(tabId);
   if (!snap.numpad?.done) {
-    return { ok: false, detail: "Botão de confirmar o montante não encontrado." };
+    return { ok: false, detail: "Botão de confirmar o valor da aposta não encontrado." };
   }
   const confirmed = await clickTarget(tabId, { ...snap.numpad.done, kind: "numpad-done" });
   if (!confirmed.ok) return confirmed;
@@ -516,8 +587,8 @@ function makeIo(tabId, epoch) {
     async reload() {
       await releaseCdpSession();
       await chrome.tabs.reload(tabId);
-      await waitTabComplete(tabId, 20000);
-      await sleep(800);
+      await waitTabComplete(tabId, 30000);
+      await sleep(2500);
     },
   };
 }
@@ -611,7 +682,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({
         ok: parsed != null,
         ...state,
-        error: parsed == null ? "Defina um montante válido antes de apostar." : "",
+        error: parsed == null ? "Defina o valor da aposta antes de apostar." : "",
       }),
     );
     return true;
@@ -625,7 +696,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           enabled: false,
           phase: "error",
           status: MinesCycle.STATUS.error,
-          error: "Defina um montante válido antes de apostar.",
+          error: "Defina o valor da aposta antes de apostar.",
         });
         sendResponse({ ok: false, ...next });
         return;
