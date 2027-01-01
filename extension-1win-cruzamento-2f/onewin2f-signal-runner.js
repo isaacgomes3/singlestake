@@ -1,4 +1,4 @@
-/** Autopilot 1win — Cruzamento 2F (237) · cruzamento sequencial 2 fatores. */
+/** Autopilot 1win — cor/paridade (237) · Preto+Ímpar ou Vermelho+Par. */
 const STORAGE_ONEWIN2F_AUTOPLAY = "gogOneWin2fAutopilotEnabled";
 const STORAGE_ONEWIN2F_CONFIG = "gogOneWin2fConfig";
 const STORAGE_ONEWIN2F_STATUS = "gogOneWin2fAutopilotStatus";
@@ -36,76 +36,14 @@ const ONEWIN2F_DEFAULTS = {
   maxRecovery: DEFAULT_MAX_GALES,
   noGale: false,
   observeOnly: false,
-  enabledPairIds: ["2x4"],
 };
-
-function knownPairIds() {
-  const known = SinglestakeOneWin2f?.ICE_2F_KNOWN_COMPARE_PAIRS;
-  if (Array.isArray(known) && known.length > 0) {
-    return known.map((p) => p.id).filter((id) => typeof id === "string");
-  }
-  return ["2x4"];
-}
-
-function defaultEnabledPairIds() {
-  const ids = SinglestakeOneWin2f?.ICE_2F_DEFAULT_ENABLED_PAIR_IDS;
-  if (Array.isArray(ids) && ids.length > 0) return ids.map(String);
-  return ["2x4"];
-}
-
-function normalizeEnabledPairIds(raw) {
-  const known = new Set(knownPairIds());
-  const fallback = defaultEnabledPairIds().filter((id) => known.has(id));
-  if (!Array.isArray(raw)) return fallback.length > 0 ? fallback : ["2x4"];
-  const next = [];
-  for (const item of raw) {
-    const id = typeof item === "string" ? item.trim() : "";
-    if (!id || !known.has(id) || next.includes(id)) continue;
-    next.push(id);
-  }
-  return next.length > 0 ? next : fallback.length > 0 ? fallback : ["2x4"];
-}
-
-function applyEnabledPairsFromConfig(cfg) {
-  const ids = normalizeEnabledPairIds(cfg?.enabledPairIds);
-  const api =
-    typeof SinglestakeOneWin2f !== "undefined"
-      ? SinglestakeOneWin2f.applyIce2fEnabledPairIds
-        ? SinglestakeOneWin2f
-        : SinglestakeOneWin2f.default
-      : null;
-  if (typeof api?.applyIce2fEnabledPairIds === "function") {
-    api.applyIce2fEnabledPairIds(ids);
-  }
-  // Ciclo activo de gatilho desligado → cancelar e limpar status.
-  if (typeof engine?.dropCycleIfPairDisabled === "function") {
-    const dropped = engine.dropCycleIfPairDisabled(ids);
-    if (dropped) {
-      clearPendingBetTimers();
-      lastEmittedSignalId = null;
-      void writeOneWin2fStatus({
-        active: false,
-        label: null,
-        waitingBet: false,
-        waitingReference: false,
-        reason: `Gatilho desactivado — activos: ${ids.map((id) => String(id).replace(/x/gi, "×")).join(" · ")}`,
-        criticalPosition: null,
-        matchPosition: null,
-        triggerNumber: null,
-        matchNumber: null,
-        pairId: null,
-      });
-    }
-  }
-  return ids;
-}
 
 function mergePairIndicationForUi(pairIndication) {
   const map =
     pairIndication && typeof pairIndication === "object" && !Array.isArray(pairIndication)
       ? { ...pairIndication }
       : {};
-  for (const id of knownPairIds()) {
+  for (const id of ["preto-impar", "vermelho-par"]) {
     if (!map[id]) map[id] = { wins: 0, losses: 0 };
   }
   return map;
@@ -136,7 +74,6 @@ async function readOneWin2fConfig() {
     return {
       ...ONEWIN2F_DEFAULTS,
       maxRecoveryPreference: ONEWIN2F_DEFAULTS.maxRecovery,
-      enabledPairIds: defaultEnabledPairIds(),
     };
   }
   const legacyWrong =
@@ -175,7 +112,6 @@ async function readOneWin2fConfig() {
     /** Efectivo no motor: 0 = stake única, W/L sem recuperação. */
     maxRecovery: noGale ? 0 : maxRecoveryPreference,
     observeOnly: stored.observeOnly === true,
-    enabledPairIds: normalizeEnabledPairIds(stored.enabledPairIds),
   };
 }
 
@@ -209,39 +145,20 @@ async function readOneWin2fMachineState() {
     typeof raw.pendingRecovery === "number" && Number.isFinite(raw.pendingRecovery)
       ? Math.max(0, Math.floor(raw.pendingRecovery))
       : 0;
-  const axis =
-    raw.axis === "cor-altura" ||
-    raw.axis === "altura-paridade" ||
-    raw.axis === "cor-paridade"
-      ? raw.axis
-      : null;
-  const nextEntryAxis =
-    raw.nextEntryAxis === "cor-altura" ||
-    raw.nextEntryAxis === "altura-paridade" ||
-    raw.nextEntryAxis === "cor-paridade"
-      ? raw.nextEntryAxis
-      : null;
-  const relaxedEntry = raw.relaxedEntry === true;
-  const gatePairId =
-    typeof raw.gatePairId === "string" && raw.gatePairId.trim()
-      ? raw.gatePairId.trim()
-      : null;
-  const watch =
-    raw.watch && typeof raw.watch === "object" && !Array.isArray(raw.watch)
-      ? raw.watch
-      : null;
+  const combo =
+    raw.combo === "preto-impar" || raw.combo === "vermelho-par"
+      ? raw.combo
+      : raw.pairId === "preto-impar" || raw.pairId === "vermelho-par"
+        ? raw.pairId
+        : null;
   return {
     recovery,
     lastSpinHead,
     phase,
     criticalPosition,
-    axis,
-    nextEntryAxis,
+    combo,
     lockedPosition,
     pendingRecovery,
-    relaxedEntry,
-    gatePairId,
-    watch,
   };
 }
 
@@ -249,35 +166,33 @@ async function persistOneWin2fMachineState(machine) {
   if (!machine || typeof machine !== "object") return;
   const cycle = machine.cycle;
   const cycleRecovery = cycle?.recovery;
-  const watchOut = {};
-  if (machine.watch && typeof machine.watch === "object") {
-    for (const [id, slot] of Object.entries(machine.watch)) {
-      const f = slot?.failures;
-      if (typeof f === "number" && Number.isFinite(f)) {
-        watchOut[id] = { failures: Math.max(0, Math.floor(f)) };
-      }
-    }
-  }
+  const combo =
+    machine.combo === "preto-impar" || machine.combo === "vermelho-par"
+      ? machine.combo
+      : cycle?.active?.pairId === "preto-impar" || cycle?.active?.pairId === "vermelho-par"
+        ? cycle.active.pairId
+        : null;
   await chrome.storage.local.set({
     [STORAGE_ONEWIN2F_MACHINE]: {
       recovery:
         typeof cycleRecovery === "number" && Number.isFinite(cycleRecovery)
           ? Math.max(0, Math.floor(cycleRecovery))
-          : typeof machine.pendingRecovery === "number"
-            ? Math.max(0, Math.floor(machine.pendingRecovery))
-            : 0,
+          : typeof machine.recovery === "number"
+            ? Math.max(0, Math.floor(machine.recovery))
+            : typeof machine.pendingRecovery === "number"
+              ? Math.max(0, Math.floor(machine.pendingRecovery))
+              : 0,
       lastSpinHead:
         typeof machine.lastSpinHead === "string" ? machine.lastSpinHead : null,
       phase: cycle?.phase ?? null,
-      criticalPosition: cycle?.active?.criticalPosition ?? null,
-      axis: cycle?.active?.axis ?? null,
-      nextEntryAxis: machine.nextEntryAxis ?? "cor-altura",
-      lockedPosition: machine.lockedPosition ?? cycle?.active?.criticalPosition ?? null,
+      combo,
+      pairId: combo,
       pendingRecovery:
-        typeof machine.pendingRecovery === "number" ? machine.pendingRecovery : 0,
-      relaxedEntry: cycle?.relaxedEntry === true,
-      gatePairId: typeof machine.gatePairId === "string" ? machine.gatePairId : null,
-      watch: watchOut,
+        typeof machine.pendingRecovery === "number"
+          ? machine.pendingRecovery
+          : typeof machine.recovery === "number"
+            ? machine.recovery
+            : 0,
       updatedAt: new Date().toISOString(),
     },
   });
@@ -316,7 +231,8 @@ async function resetOneWin2fStats() {
       winsAtRecovery: [],
       lossesAtRecovery: [],
       pairIndication: {
-        "2x4": { wins: 0, losses: 0 },
+        "preto-impar": { wins: 0, losses: 0 },
+        "vermelho-par": { wins: 0, losses: 0 },
       },
     };
   await persistOneWin2fStats(empty, cfg.maxRecovery);
@@ -364,11 +280,6 @@ async function setOneWin2fConfigFromPopup(config) {
     }
   }
 
-  const enabledPairIds =
-    patch.enabledPairIds != null
-      ? normalizeEnabledPairIds(patch.enabledPairIds)
-      : normalizeEnabledPairIds(prev.enabledPairIds);
-
   const next = {
     ...ONEWIN2F_DEFAULTS,
     ...stored,
@@ -380,10 +291,8 @@ async function setOneWin2fConfigFromPopup(config) {
     maxRecovery: maxRecoveryPreference,
     noGale,
     observeOnly,
-    enabledPairIds,
   };
   await chrome.storage.local.set({ [STORAGE_ONEWIN2F_CONFIG]: next });
-  applyEnabledPairsFromConfig(next);
   if (noGale) {
     await clearOneWin2fMachineState();
     await writeOneWin2fStatus({ recovery: 0, waitingReference: false });
@@ -415,40 +324,34 @@ function summarizeBridgeBetResults(results) {
   return { placed, detail, f1, f2 };
 }
 
+function factorDisplay(value) {
+  if (value === "Impar") return "Ímpar";
+  return value ?? "";
+}
+
+function comboDisplay(pairId) {
+  if (pairId === "preto-impar") return "Preto + Ímpar";
+  if (pairId === "vermelho-par") return "Vermelho + Par";
+  return pairId ?? "";
+}
+
 function formatActiveLabel(active, recovery) {
   if (!active) return null;
-  const f1 = active.factor1?.value ?? "";
-  const f2 = active.factor2?.value ?? "";
-  const axis =
-    active.axis === "cor-altura"
-      ? "c/a"
-      : active.axis === "altura-paridade"
-        ? "p/a"
-        : active.axis === "cor-paridade"
-          ? "c/p"
-          : (active.axis ?? "");
+  const f1 = factorDisplay(active.factor1?.value);
+  const f2 = factorDisplay(active.factor2?.value);
   const gale = recovery > 0 ? ` · gale ${recovery}` : "";
-  const posA = active?.criticalPosition;
-  const posB = active?.matchPosition;
-  const pair =
-    active?.pairId ??
-    (posA != null && posB != null ? `${posA}x${posB}` : "pos?");
-  const pairLabel = String(pair).replace(/x/gi, "×");
+  const pairLabel = comboDisplay(active?.pairId);
   const n1 = active?.triggerNumber ?? active?.referenceNumber;
   const n2 = active?.matchNumber;
   const nums =
     n1 != null && n2 != null && Number.isFinite(n1) && Number.isFinite(n2)
       ? ` · nº${n1}·${n2}`
       : "";
-  return `${f1} · ${f2}${gale} · ${pairLabel}${nums} ${axis}`.trim();
+  return `${f1} · ${f2}${gale}${pairLabel ? ` · ${pairLabel}` : ""}${nums}`.trim();
 }
 
 function axisFromActive(active) {
-  return active?.axis === "cor-altura" ||
-    active?.axis === "altura-paridade" ||
-    active?.axis === "cor-paridade"
-    ? active.axis
-    : null;
+  return active?.axis === "cor-paridade" ? active.axis : "cor-paridade";
 }
 
 function positionFieldsFromActive(active) {
@@ -557,20 +460,7 @@ async function executeBridgePayload(payload, mesaUrl) {
     payload.context.factor1Label && payload.context.factor2Label
       ? `${payload.context.factor1Label} · ${payload.context.factor2Label}${
           recovery > 0 ? ` · gale ${recovery}` : ""
-        } · ${
-          active?.pairId ??
-          (active?.criticalPosition != null
-            ? `pos${active.criticalPosition}/${active.matchPosition ?? "?"}`
-            : "?")
-        } ${
-          active?.axis === "cor-altura"
-            ? "c/a"
-            : active?.axis === "altura-paridade"
-              ? "p/a"
-              : active?.axis === "cor-paridade"
-                ? "c/p"
-                : ""
-        }`.trim()
+        } · ${comboDisplay(active?.pairId)}`.trim()
       : formatActiveLabel(active, recovery);
 
   await writeOneWin2fStatus({
@@ -868,19 +758,19 @@ async function processEngineResultLocked(result, mesaUrl, cfg) {
     const idleReason = cycleClosed
       ? flashKind === "tie"
         ? idleRecovery > 0
-          ? `Empate — indicação única fechada · insiste no gatilho · gale ${idleRecovery}`
-          : "Empate — indicação única fechada · insiste no gatilho"
+          ? `Empate — stake mantida · gale ${idleRecovery}`
+          : "Empate — stake mantida"
         : flashKind === "loss"
           ? idleRecovery > 0
-            ? `Aguarda novo gatilho · próxima entrada gale ${idleRecovery}`
+            ? `Derrota — gale ${idleRecovery}`
             : idleRecovery === 0 && (result.stats?.losses ?? 0) > 0
-              ? "Derrota final — aguarda novo gatilho"
-              : "Aguarda novo gatilho"
+              ? "Derrota — stake base"
+              : "Derrota"
           : flashKind === "win"
-            ? "Vitória — aguarda novo gatilho"
+            ? "Vitória — stake base"
             : idleRecovery > 0
-              ? `Aguarda novo gatilho · próxima entrada gale ${idleRecovery}`
-              : "Aguarda novo gatilho"
+              ? `Gale ${idleRecovery}`
+              : "Aguarda gatilho cor/paridade"
       : isAwaitingReference(pausedCycle)
         ? `Aguarda referência na pos${pausedCycle.active?.criticalPosition ?? "?"} · gale ${pausedCycle.recovery ?? 0}`
         : flashKind === "win"
@@ -949,20 +839,13 @@ async function processEngineResultLocked(result, mesaUrl, cfg) {
 
   const machineState =
     result.machine ?? engine?.getState?.()?.machine ?? null;
-  if (machineState?.watch) {
+  if (machineState) {
     const watchLabelFn =
       SinglestakeOneWin2f?.ice2fWatchLabelForMachine ??
       SinglestakeOneWin2f?.formatIce2fWatchLabel;
     if (typeof watchLabelFn === "function") {
       await writeOneWin2fStatus({
-        watchLabel: watchLabelFn(
-          SinglestakeOneWin2f?.ice2fWatchLabelForMachine ? machineState : machineState.watch,
-        ),
-        inactiveSpins: machineState.inactiveSpinsWithoutEntry ?? 0,
-        relaxedEntry: machineState.cycle?.relaxedEntry === true,
-        zeroDebt: machineState.zeroDebtUnits ?? 0,
-        zeroRecovered: machineState.zeroRecoveredUnits ?? 0,
-        zeroShift: machineState.zeroShift ?? 0,
+        watchLabel: watchLabelFn(machineState),
       });
     }
   }
@@ -977,7 +860,7 @@ async function startOneWin2fAutopilot(handleBridgePayload) {
   }
   const enabled = await readOneWin2fAutopilotEnabled();
   if (!enabled) {
-    await writeOneWin2fStatus({ running: false, reason: "autopilot 1win 2F desligado" });
+    await writeOneWin2fStatus({ running: false, reason: "autopilot 1win cor/paridade desligado" });
     return;
   }
 
@@ -992,7 +875,6 @@ async function startOneWin2fAutopilot(handleBridgePayload) {
   stopOneWin2fAutopilot();
 
   const cfg = await readOneWin2fConfig();
-  applyEnabledPairsFromConfig(cfg);
   const saved = await readOneWin2fStats(cfg.maxRecovery);
   const savedMachine = await readOneWin2fMachineState();
   engine = SinglestakeOneWin2f.createOneWin2fEngine({
@@ -1064,7 +946,7 @@ async function setOneWin2fAutopilotEnabled(enabled) {
     }
   } else {
     stopOneWin2fAutopilot();
-    await writeOneWin2fStatus({ running: false, reason: "autopilot 1win 2F desligado" });
+    await writeOneWin2fStatus({ running: false, reason: "autopilot 1win cor/paridade desligado" });
   }
   return getOneWin2fAutopilotStatus();
 }
@@ -1103,14 +985,6 @@ async function getOneWin2fAutopilotStatus() {
     globalThis.SinglestakeOneWin2f?.buildIce2fStreakChartMetrics?.(
       live?.stats ?? statsPack?.stats ?? { wins, losses, outcomeHistory: [] },
     ) ?? null;
-  const knownPairs = knownPairIds().map((id) => ({
-    id,
-    label:
-      typeof SinglestakeOneWin2f?.ice2fPairLabel === "function"
-        ? SinglestakeOneWin2f.ice2fPairLabel(id)
-        : String(id).replace(/x/gi, "×"),
-  }));
-  const enabledPairIds = normalizeEnabledPairIds(cfg.enabledPairIds);
   return {
     enabled: data[STORAGE_ONEWIN2F_AUTOPLAY] === true,
     status: {
@@ -1118,8 +992,6 @@ async function getOneWin2fAutopilotStatus() {
       wins,
       losses,
       pairIndication,
-      knownPairs,
-      enabledPairIds,
       outcomeHistory:
         live?.stats?.outcomeHistory ??
         statsPack?.stats?.outcomeHistory ??
@@ -1141,7 +1013,6 @@ async function getOneWin2fAutopilotStatus() {
 function initOneWin2fSignalRunner(handleBridgePayload) {
   bridgeHandler = handleBridgePayload;
   globalThis.__singlestakeOneWin2fBridgeHandler = handleBridgePayload;
-  void readOneWin2fConfig().then((cfg) => applyEnabledPairsFromConfig(cfg));
   void readOneWin2fAutopilotEnabled().then((on) => {
     if (on) void startOneWin2fAutopilot(handleBridgePayload);
   });
@@ -1155,11 +1026,8 @@ function initOneWin2fSignalRunner(handleBridgePayload) {
       }
     }
     if (changes[STORAGE_ONEWIN2F_CONFIG] && bridgeHandler) {
-      void readOneWin2fConfig().then((cfg) => {
-        applyEnabledPairsFromConfig(cfg);
-        return readOneWin2fAutopilotEnabled().then((on) => {
-          if (on) void startOneWin2fAutopilot(bridgeHandler);
-        });
+      void readOneWin2fAutopilotEnabled().then((on) => {
+        if (on) void startOneWin2fAutopilot(bridgeHandler);
       });
     }
   });

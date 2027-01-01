@@ -80,6 +80,7 @@
     "extension:brazino2f:build": "npx --yes esbuild extension-brazino777-cruzamento-2f/brazino2f-strategy-entry.ts --bundle --format=iife --global-name=SinglestakeBrazino2f --outfile=extension-brazino777-cruzamento-2f/brazino2f-engine.js --platform=browser --target=chrome110 --alias:@=./src",
     "extension:1win2f:setup": "node scripts/sync-all-cruzamento-2f-from-ice.mjs 1win",
     "extension:1win2f:build": "npx --yes esbuild extension-1win-cruzamento-2f/onewin2f-strategy-entry.ts --bundle --format=iife --global-name=SinglestakeOneWin2f --outfile=extension-1win-cruzamento-2f/onewin2f-engine.js --platform=browser --target=chrome110 --alias:@=./src",
+    "test:1win-cor-paridade": "npx --yes tsx scripts/test-1win-cor-paridade.ts",
     "extension:upar:build": "npx --yes esbuild extension-ice-ultimo-par/upar-strategy-entry.ts --bundle --format=iife --global-name=SinglestakeUpar --outfile=extension-ice-ultimo-par/upar-engine.js --platform=browser --target=chrome110 --alias:@=./src",
     "extension:upar:setup": "node scripts/setup-extension-ice-ultimo-par.mjs",
     "test:ultimo-par": "npx --yes tsx scripts/test-ultimo-par.ts",
