@@ -4,6 +4,8 @@
  * Combinações: Preto+Ímpar e Vermelho+Par.
  * Gatilho: os dois últimos números partilham exactamente um factor (cor ou paridade).
  * Altura não entra. Zero num dos dois últimos não forma gatilho novo.
+ * Com gale pendente, derrota e zero mantêm a combinação; a troca de padrão
+ * só ocorre quando não há gale pendente.
  */
 
 import { colorOf, parityOf } from "../src/lib/roulette/streetPairTrigger";
@@ -343,7 +345,9 @@ export function primeOneWinCpMachineFromHistory(
     pendingRecovery: Math.max(0, Math.floor(restored?.pendingRecovery ?? restored?.recovery ?? 0)),
     triggerNumbers: restored?.triggerNumbers ?? null,
   };
-  machine = applyTrigger(machine, historyNewestFirst);
+  if (machine.recovery <= 0) {
+    machine = applyTrigger(machine, historyNewestFirst);
+  }
   if (machine.combo) {
     machine = armCycle(machine, historyNewestFirst, head);
   } else {
@@ -475,7 +479,10 @@ export function tickOneWinCpPlacar(
     }
   }
 
-  nextMachine = applyTrigger(nextMachine, historyNewestFirst);
+  // Gale pendente trava a combinação: derrota/zero não trocam o padrão.
+  if (nextMachine.recovery <= 0) {
+    nextMachine = applyTrigger(nextMachine, historyNewestFirst);
+  }
   if (nextMachine.combo) {
     nextMachine = armCycle(nextMachine, historyNewestFirst, head);
   } else {

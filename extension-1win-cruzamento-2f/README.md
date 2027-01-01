@@ -22,9 +22,11 @@ Depois da entrada, segue a mesma combinação até o padrão mudar (gatilho da o
 Resultado, com os dois factores da combinação activa:
 
 - Vitória: os dois factores acertam. Fecha o gale e volta à stake base. A combinação continua.
-- Derrota: os dois factores falham. Com gale, mantém a entrada e sobe o gale. Sem gale, stake única e a mesma entrada.
-- Zero: tratado como derrota.
-- Empate (um factor acerta e o outro falha): não sobe gale; mantém entrada e stake.
+- Derrota: os dois factores falham. Com gale, mantém a **mesma combinação** e sobe o gale, mesmo que os dois últimos números formem gatilho da outra combinação. Sem gale, stake única; o padrão pode mudar se houver gatilho da outra combinação.
+- Zero: tratado como derrota, com a mesma regra de gale.
+- Empate (um factor acerta e o outro falha): não sobe gale; mantém entrada e stake. Se não houver gale pendente, o padrão pode mudar.
+
+A troca de padrão só acontece quando **não há gale pendente**: após vitória, empate, ou derrota/zero no modo sem gale.
 
 **Modo sem gale** no painel: stake única, sem recuperação. Com gale ligado, usa a progressão e o botão Dobrar.
 
