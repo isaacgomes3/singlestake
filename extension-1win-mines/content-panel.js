@@ -160,7 +160,7 @@
         <div class="status">Estado: <span data-status>parado</span></div>
         <div class="error" data-error></div>
         <div class="note">
-          Valor da aposta é o valor de cada ronda, preenchido em Aposta USD.
+          Valor da aposta é o valor de cada ronda. A extensão abre a lista de Aposta USD e clica nesse valor.
           Montante a ser apostado é o total. A extensão soma cada clique em APOSTA feito com o valor certo
           e pára quando essa soma chega ao montante. Não começa outra ronda se a próxima aposta passar do que falta.
           Depois de APOSTA espera 2 segundos, actualiza e repete. Não espera o fim da ronda.

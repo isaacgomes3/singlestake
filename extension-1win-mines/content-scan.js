@@ -117,62 +117,197 @@
     return match ? match[1] : null;
   }
 
-  function findAmountField() {
+  function isAmountText(raw) {
+    const text = String(raw || "")
+      .replace(/\s+/g, "")
+      .replace(",", ".");
+    return /^\d+(?:\.\d{1,2})?$/.test(text);
+  }
+
+  function amountLabelEl() {
+    const presets = findStakePresets();
+    return (
+      allElements().find((el) => {
+        if (!visible(el)) return false;
+        if (presets?.root && presets.root.contains(el)) return false;
+        const t = textOf(el);
+        return t.length <= 32 && /^(aposta(\s+usd)?|bet(\s+usd)?|valor da aposta)$/i.test(t);
+      }) || null
+    );
+  }
+
+  function smallestAmountNode(root) {
+    const scope = root && root.querySelectorAll ? [root, ...root.querySelectorAll("*")] : allElements();
+    const hits = [];
+    for (const el of scope) {
+      if (!visible(el)) continue;
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        if (isAmountText(el.value) || /aposta|bet|amount|valor|stake/i.test(`${el.name} ${el.className}`)) {
+          hits.push(el);
+        }
+        continue;
+      }
+      const own = textOf(el);
+      if (!isAmountText(own)) continue;
+      const childHasSame = [...el.children].some((child) => visible(child) && textOf(child) === own);
+      if (childHasSame) continue;
+      hits.push(el);
+    }
+    hits.sort((a, b) => {
+      const areaA = a.getBoundingClientRect();
+      const areaB = b.getBoundingClientRect();
+      return areaA.width * areaA.height - areaB.width * areaB.height;
+    });
+    return hits[0] || null;
+  }
+
+  function amountKey(raw) {
+    const text = String(raw || "")
+      .replace(/\s+/g, "")
+      .replace(",", ".");
+    if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;
+    const value = Number(text);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return value.toFixed(2);
+  }
+
+  function leafAmountNodes() {
+    const hits = [];
+    for (const el of allElements()) {
+      if (!visible(el)) continue;
+      const key = amountKey(el instanceof HTMLInputElement ? el.value : textOf(el));
+      if (!key) continue;
+      const childSame = [...el.children].some((child) => {
+        if (!visible(child)) return false;
+        const childKey = amountKey(child instanceof HTMLInputElement ? child.value : textOf(child));
+        return childKey === key;
+      });
+      if (childSame) continue;
+      hits.push({ el, key });
+    }
+    return hits;
+  }
+
+  function findStakePresets() {
+    const leaves = leafAmountNodes();
+    if (leaves.length < 5) return null;
+    let best = null;
+    for (const hit of leaves) {
+      let node = hit.el.parentElement;
+      for (let depth = 0; depth < 8 && node; depth++) {
+        const inside = leaves.filter((item) => node.contains(item.el));
+        const distinct = new Set(inside.map((item) => item.key));
+        const heading = [...node.querySelectorAll("*")].some((el) => {
+          if (!visible(el)) return false;
+          const t = textOf(el);
+          return t.length <= 24 && /^(aposta(\s+usd)?|bet(\s+usd)?)$/i.test(t);
+        });
+        if (distinct.size >= 5 && heading) {
+          const box = node.getBoundingClientRect();
+          const area = box.width * box.height;
+          if (area > 0 && (!best || area < best.area)) best = { node, inside, area };
+          break;
+        }
+        node = node.parentElement;
+      }
+    }
+    if (!best) return null;
+    const options = {};
+    for (const hit of best.inside) {
+      if (!options[hit.key]) options[hit.key] = targetOf(hit.el, "stake-preset", hit.key);
+    }
+    const values = Object.keys(options).sort((a, b) => Number(a) - Number(b));
+    if (values.length < 5) return null;
+    return {
+      title: "Aposta USD",
+      values,
+      options,
+      href: location.href,
+      isTop: window === window.top,
+      root: best.node,
+    };
+  }
+
+  function findAmountElement() {
+    const presets = findStakePresets();
     const classInput =
       document.querySelector(".bet-spinner .input") ||
       document.querySelector(".input.roboto-font-b") ||
-      document.querySelector(".bet-input .input");
-    if (classInput && visible(classInput)) {
-      const wrap =
-        classInput.closest(".bet-spinner") ||
-        classInput.closest(".bet-input") ||
-        classInput.closest(".input-wrapper") ||
-        classInput;
-      return {
-        ...targetOf(classInput, "amount", textOf(wrap)),
-        value: parseAmountValue(textOf(classInput)) || textOf(classInput),
-        inputKind: classInput instanceof HTMLInputElement ? "input" : "demo",
-      };
+      document.querySelector(".bet-input .input") ||
+      document.querySelector(".bet-spinner input") ||
+      document.querySelector("[class*='bet'] .input");
+    if (classInput && visible(classInput) && !(presets?.root && presets.root.contains(classInput))) {
+      return classInput;
     }
 
-    const inputs = [...document.querySelectorAll("input")].filter(visible);
+    const inputs = [...document.querySelectorAll("input, textarea")].filter(visible);
     const labeledInput = inputs.find((el) => {
       const blob = `${el.name} ${el.placeholder} ${el.getAttribute("aria-label") || ""} ${el.className}`.toLowerCase();
       return /aposta|bet|amount|valor|stake/.test(blob);
     });
-    if (labeledInput) {
-      return {
-        ...targetOf(labeledInput, "amount", labeledInput.value || textOf(labeledInput)),
-        value: labeledInput.value,
-        inputKind: "input",
-      };
-    }
+    if (labeledInput) return labeledInput;
 
-    const labelEl = allElements().find((el) => {
-      if (!visible(el)) return false;
-      const t = textOf(el);
-      return t.length <= 32 && /^(aposta(\s+usd)?|bet(\s+usd)?|valor da aposta)$/i.test(t);
-    });
+    const labelEl = amountLabelEl();
     if (labelEl) {
       const wrap =
+        labelEl.closest(".bet-spinner") ||
+        labelEl.closest(".bet-input") ||
         labelEl.closest("[class*='bet']") ||
         labelEl.closest("[class*='input']") ||
         labelEl.parentElement ||
         labelEl;
-      const nestedInput = wrap.querySelector?.("input");
-      const value =
-        (nestedInput && nestedInput.value) ||
-        parseAmountValue(textOf(wrap)) ||
-        parseAmountValue(textOf(labelEl.parentElement || wrap));
-      const clickEl = nestedInput && visible(nestedInput) ? nestedInput : wrap;
-      return {
-        ...targetOf(clickEl, "amount", textOf(wrap) || textOf(labelEl)),
-        value,
-        inputKind: nestedInput ? "input" : "text",
-      };
+      const nested = smallestAmountNode(wrap) || smallestAmountNode(labelEl.parentElement);
+      if (nested && !(presets?.root && presets.root.contains(nested))) return nested;
+    }
+
+    const aposta = findByExactText(/^aposta$/i);
+    if (aposta) {
+      const near = smallestAmountNode(aposta.parentElement) || smallestAmountNode(aposta.closest("[class*='bet']"));
+      if (near && !(presets?.root && presets.root.contains(near))) return near;
+    }
+
+    const fieldLabel = amountLabelEl();
+    if (fieldLabel) {
+      const fieldGuess = leafAmountNodes()
+        .filter((hit) => !(presets?.root && presets.root.contains(hit.el)))
+        .sort((a, b) => {
+          const labelBox = fieldLabel.getBoundingClientRect();
+          const da = Math.hypot(a.el.getBoundingClientRect().left - labelBox.left, a.el.getBoundingClientRect().top - labelBox.top);
+          const db = Math.hypot(b.el.getBoundingClientRect().left - labelBox.left, b.el.getBoundingClientRect().top - labelBox.top);
+          return da - db;
+        })[0];
+      if (fieldGuess) return fieldGuess.el;
     }
 
     return null;
+  }
+
+  function findAmountField() {
+    const valueEl = findAmountElement();
+    if (!valueEl || !visible(valueEl)) return null;
+    const wrap =
+      valueEl.closest?.(".bet-spinner") ||
+      valueEl.closest?.(".bet-input") ||
+      valueEl.closest?.("[class*='bet']") ||
+      valueEl.parentElement ||
+      valueEl;
+    const value =
+      (valueEl instanceof HTMLInputElement || valueEl instanceof HTMLTextAreaElement
+        ? valueEl.value
+        : parseAmountValue(textOf(valueEl))) || parseAmountValue(textOf(wrap));
+    const target = targetOf(valueEl, "amount", textOf(valueEl) || textOf(wrap));
+    if (!target) return null;
+    return {
+      ...target,
+      value,
+      inputKind:
+        valueEl instanceof HTMLInputElement || valueEl instanceof HTMLTextAreaElement
+          ? "input"
+          : valueEl.isContentEditable
+            ? "editable"
+            : "div",
+      label: amountLabelEl() ? textOf(amountLabelEl()) : "",
+    };
   }
 
   function findActionByText(regex, kind) {
@@ -220,6 +355,8 @@
       findActionByText(/^levantar\b/i, "cashout") || findActionByText(/^cash\s*out\b/i, "cashout");
     const randomBtn = findActionByText(/^aleat[oó]rio$/i, "random");
     const numpad = findNumpad();
+    const stakePresets = findStakePresets();
+    if (stakePresets) delete stakePresets.root;
     const boardReady = Boolean(amountField && (apostaBtn || cashoutBtn));
     const betAccepted = Boolean(cashoutBtn) && !apostaBtn;
     const roundIdle = Boolean(apostaBtn) && !cashoutBtn;
@@ -244,6 +381,7 @@
       cashoutBtn,
       randomPresent: Boolean(randomBtn),
       numpad,
+      stakePresets,
       boardReady,
       betAccepted,
       roundIdle,
@@ -251,33 +389,30 @@
     };
   }
 
-  function findAmountElement() {
-    return (
-      document.querySelector(".bet-spinner .input") ||
-      document.querySelector(".input.roboto-font-b") ||
-      document.querySelector(".bet-input .input") ||
-      [...document.querySelectorAll("input")].find((el) => {
-        if (!visible(el)) return false;
-        const blob = `${el.name} ${el.placeholder} ${el.getAttribute("aria-label") || ""} ${el.className}`.toLowerCase();
-        return /aposta|bet|amount|valor|stake/.test(blob);
-      }) ||
-      null
-    );
-  }
-
   function focusAmount() {
     const el = findAmountElement();
-    if (!el) return { ok: false };
+    if (!el) return { ok: false, detail: "campo em falta" };
     try {
       el.focus?.();
-      if (el instanceof HTMLInputElement) {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
         el.select?.();
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
       }
     } catch {
       /* ignore */
     }
     const snap = scan();
-    return { ok: true, value: snap.amountValue, inputKind: snap.amountField?.inputKind || null };
+    return {
+      ok: true,
+      value: snap.amountValue,
+      inputKind: snap.amountField?.inputKind || null,
+      tag: el.tagName,
+    };
   }
 
   function writeAmount(raw) {
@@ -290,17 +425,32 @@
       desc?.set?.call(el, formatted);
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      return { ok: true, value: el.value, method: "input" };
+      el.dispatchEvent(new Event("blur", { bubbles: true }));
+      return { ok: true, value: el.value, method: "input", tag: el.tagName };
     }
-    if (el.isContentEditable) {
-      el.textContent = formatted;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      return { ok: true, value: textOf(el), method: "editable" };
-    }
-    return { ok: false, detail: "campo não editável por script", value: scan().amountValue };
+    el.textContent = formatted;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, data: formatted, inputType: "insertText" }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+    const wrap = el.closest?.(".bet-spinner") || el.parentElement;
+    wrap?.dispatchEvent?.(new Event("input", { bubbles: true }));
+    wrap?.dispatchEvent?.(new Event("change", { bubbles: true }));
+    return { ok: true, value: textOf(el), method: el.isContentEditable ? "editable" : "div", tag: el.tagName };
+  }
+
+  function hitTest(x, y) {
+    const el = document.elementFromPoint(Number(x), Number(y));
+    if (!el) return { ok: false, detail: "nada nesse ponto" };
+    return {
+      ok: true,
+      tag: el.tagName,
+      text: textOf(el).slice(0, 40),
+      className: String(el.className || "").slice(0, 80),
+    };
   }
 
   window.__minesScan = scan;
   window.__minesFocusAmount = focusAmount;
   window.__minesWriteAmount = writeAmount;
+  window.__minesHitTest = hitTest;
 })();

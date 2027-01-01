@@ -154,6 +154,10 @@ function mergeScans(scans, frameNotes) {
   const numpad = numpadOwner?.numpad
     ? { ...numpadOwner.numpad, frameId: numpadOwner.frameId }
     : null;
+  const presetOwner = list.find((s) => s.stakePresets) || null;
+  const stakePresets = presetOwner?.stakePresets
+    ? { ...presetOwner.stakePresets, frameId: presetOwner.frameId }
+    : null;
   const amountValue = amountField?.value ?? board?.amountValue ?? null;
   const boardReady = Boolean(amountField && (apostaBtn || cashoutBtn));
   const betAccepted = Boolean(cashoutBtn) && !apostaBtn;
@@ -166,6 +170,7 @@ function mergeScans(scans, frameNotes) {
     apostaBtn,
     cashoutBtn,
     numpad,
+    stakePresets,
     betAccepted,
     roundIdle,
     frames: frameNotes && frameNotes.length ? frameNotes : list.map((s) => s.href),
@@ -518,6 +523,10 @@ async function clickTarget(tabId, target) {
   if (!clicked.ok) return clicked;
   return {
     ok: true,
+    x: abs.x,
+    y: abs.y,
+    localX: target.x,
+    localY: target.y,
     detail: `Clique real · ${target.kind || target.text || "alvo"} · tab(${Math.round(abs.x)},${Math.round(abs.y)})`,
   };
 }
@@ -701,6 +710,37 @@ async function fillWithNumpad(tabId, formatted) {
   return { ok: true };
 }
 
+async function hitTestAmount(tabId, amountField) {
+  if (!amountField) return null;
+  return runInAmountFrame(
+    tabId,
+    amountField,
+    (x, y) => window.__minesHitTest?.(x, y) ?? { ok: false },
+    [amountField.x, amountField.y],
+  );
+}
+
+function fillFailureDetail(snap, formatted, meta) {
+  const list = meta.listOpened ? "abriu" : "não abriu";
+  const shown = Array.isArray(meta.values) && meta.values.length ? meta.values.join(", ") : "nenhum";
+  const click = meta.click
+    ? `tab(${Math.round(meta.click.x)},${Math.round(meta.click.y)}) local(${Math.round(meta.click.localX)},${Math.round(meta.click.localY)})`
+    : "sem clique";
+  const hit = meta.hit?.ok
+    ? `${meta.hit.tag || "?"} «${meta.hit.text || ""}»`
+    : meta.hit?.detail || "desconhecido";
+  return `O valor da aposta não entrou no jogo (campo em ${snap.amountValue ?? "vazio"}, definido ${formatted}). Lista de valores: ${list}. Valores mostrados: ${shown}. Clique no valor: ${click}. No ponto: ${hit}. APOSTA não foi clicada.`;
+}
+
+async function waitForStakePresets(tabId) {
+  for (let i = 0; i < 8; i++) {
+    const snap = await scanTab(tabId);
+    if (snap.stakePresets?.values?.length) return snap;
+    await sleep(150);
+  }
+  return scanTab(tabId);
+}
+
 async function fillAmountOnTab(tabId, amount) {
   const formatted = MinesCycle.formatAmount(amount);
   if (!formatted) return { ok: false, detail: "Valor da aposta inválido" };
@@ -718,16 +758,43 @@ async function fillAmountOnTab(tabId, amount) {
     return { ok: false, detail: `Campo da aposta não encontrado. Nada foi clicado. ${MinesCycle.formatScanDiagnostic(snap)}` };
   }
 
-  const openPad = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
-  if (!openPad.ok) return openPad;
-  await sleep(400);
-
+  const meta = { listOpened: false, values: [], click: null, hit: null };
   snap = await scanTab(tabId);
-  if (!snap.numpad && snap.amountField) {
+  meta.hit = await hitTestAmount(tabId, snap.amountField);
+  const openList = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
+  if (!openList.ok) return openList;
+  meta.click = openList;
+
+  snap = await waitForStakePresets(tabId);
+  if (!snap.stakePresets && snap.amountField) {
     const retry = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
     if (!retry.ok) return retry;
-    await sleep(400);
-    snap = await scanTab(tabId);
+    meta.click = retry;
+    snap = await waitForStakePresets(tabId);
+  }
+
+  if (snap.stakePresets?.values?.length) {
+    meta.listOpened = true;
+    meta.values = snap.stakePresets.values;
+    const choice = snap.stakePresets.options?.[formatted];
+    if (!choice) {
+      return {
+        ok: false,
+        detail: `O valor ${formatted} não está na lista do jogo. Valores mostrados: ${meta.values.join(", ")}. APOSTA não foi clicada.`,
+      };
+    }
+    const picked = await clickTarget(tabId, {
+      ...choice,
+      kind: "stake-preset",
+      href: choice.href || snap.stakePresets.href || snap.amountField?.href,
+      isTop: choice.isTop ?? snap.stakePresets.isTop ?? snap.amountField?.isTop,
+    });
+    if (!picked.ok) return picked;
+    await sleep(300);
+    const checked = await confirmAmount(tabId, formatted);
+    if (checked.ok) return { ok: true };
+    snap = checked.snap;
+    return { ok: false, detail: fillFailureDetail(snap, formatted, meta) };
   }
 
   if (snap.numpad) {
@@ -738,35 +805,9 @@ async function fillAmountOnTab(tabId, amount) {
     snap = checked.snap;
   }
 
-  await focusAmountOnTab(tabId, snap.amountField);
-  const typed = await cdpInsertText(tabId, formatted);
-  if (typed.ok) {
-    await sleep(250);
-    const checked = await confirmAmount(tabId, formatted);
-    if (checked.ok) return { ok: true };
-    snap = checked.snap;
-  }
-
-  await focusAmountOnTab(tabId, snap.amountField);
-  const keys = await typeAmountKeys(tabId, formatted);
-  if (keys.ok) {
-    await sleep(250);
-    const checked = await confirmAmount(tabId, formatted);
-    if (checked.ok) return { ok: true };
-    snap = checked.snap;
-  }
-
-  const written = await writeAmountOnTab(tabId, snap.amountField, formatted);
-  if (written?.ok) {
-    await sleep(200);
-    const checked = await confirmAmount(tabId, formatted);
-    if (checked.ok) return { ok: true };
-    snap = checked.snap;
-  }
-
   return {
     ok: false,
-    detail: `O valor da aposta não entrou no jogo (campo em ${snap.amountValue ?? "vazio"}, definido ${formatted}). APOSTA não foi clicada.`,
+    detail: fillFailureDetail(snap, formatted, meta),
   };
 }
 
