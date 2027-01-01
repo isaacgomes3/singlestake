@@ -26,11 +26,19 @@ function assert(cond: unknown, msg: string) {
 
 assert(triggerComboFromLastTwo(23, 17) === "preto-impar", "23 e 17 → Preto + Ímpar");
 assert(triggerComboFromLastTwo(6, 31) === "preto-impar", "6 e 31 → Preto + Ímpar");
-assert(triggerComboFromLastTwo(2, 12) === "vermelho-par", "só Par em comum → Vermelho + Par");
-assert(triggerComboFromLastTwo(1, 12) === "vermelho-par", "só Vermelho em comum → Vermelho + Par");
+assert(triggerComboFromLastTwo(2, 30) === "vermelho-par", "só Par em comum → Vermelho + Par");
+assert(triggerComboFromLastTwo(1, 30) === "vermelho-par", "só Vermelho em comum → Vermelho + Par");
 assert(
   triggerComboFromLastTwo(17, 31) === null,
   "cor e paridade em comum → não muda o padrão",
+);
+assert(
+  triggerComboFromLastTwo(11, 9) === null,
+  "11 e 9 partilham baixo e ímpar → não arma por esse par",
+);
+assert(
+  triggerComboFromLastTwo(11, 12) === null,
+  "só altura em comum → não abre combinação",
 );
 assert(triggerComboFromLastTwo(0, 17) === null, "zero num dos dois últimos não forma gatilho");
 
@@ -140,31 +148,53 @@ function placeAndSpin(
   stats = first.tick.stats;
   history = first.history;
   assert(first.tick.flash?.kind === "tie", "1 vermelho ímpar é empate contra Preto + Ímpar");
-  assert(machine.combo === "preto-impar", "após empate 1 e 17 só ímpar → mantém Preto + Ímpar");
+  assert(
+    machine.combo === "preto-impar",
+    "após empate 1 e 17 partilham baixo e ímpar → mantém Preto + Ímpar",
+  );
   assert(machine.recovery === 0, "empate não deixa gale pendente");
   const second = placeAndSpin(history, machine, stats, 12, 8);
   assert(second.tick.flash?.kind === "loss", "12 vermelho par é derrota de Preto + Ímpar");
   assert(
     second.tick.machine.combo === "preto-impar",
-    "com gale ligado, derrota mantém Preto + Ímpar mesmo com gatilho da outra combinação",
+    "com gale ligado, derrota mantém Preto + Ímpar",
   );
   assert(second.tick.machine.recovery === 1, "Preto+Ímpar, 1, depois 12 → recovery 1");
 }
 
 {
   let machine = primeOneWinCpMachineFromHistory([17, 23]);
+  let stats = emptyOneWinCpStats(8);
+  let history = [17, 23];
+  const first = placeAndSpin(history, machine, stats, 20, 8);
+  machine = first.tick.machine;
+  stats = first.tick.stats;
+  history = first.history;
+  assert(first.tick.flash?.kind === "tie", "20 preto par é empate contra Preto + Ímpar");
+  assert(machine.combo === "preto-impar", "20 e 17 só preto → mantém Preto + Ímpar");
+  const second = placeAndSpin(history, machine, stats, 12, 8);
+  assert(second.tick.flash?.kind === "loss", "12 após 20 é derrota de Preto + Ímpar");
+  assert(
+    second.tick.machine.combo === "preto-impar",
+    "com gale ligado, derrota mantém Preto + Ímpar mesmo com gatilho da outra combinação",
+  );
+  assert(second.tick.machine.recovery === 1, "12 e 20 só par → gale 1 sem trocar a combinação");
+}
+
+{
+  let machine = primeOneWinCpMachineFromHistory([17, 23]);
   let stats = emptyOneWinCpStats(0);
   let history = [17, 23];
-  const first = placeAndSpin(history, machine, stats, 1, 0);
+  const first = placeAndSpin(history, machine, stats, 20, 0);
   machine = first.tick.machine;
   stats = first.tick.stats;
   history = first.history;
   const second = placeAndSpin(history, machine, stats, 12, 0);
-  assert(second.tick.flash?.kind === "loss", "sem gale: 12 após 1 é derrota");
+  assert(second.tick.flash?.kind === "loss", "sem gale: 12 após 20 é derrota");
   assert(second.tick.machine.recovery === 0, "sem gale: derrota não sobe a stake");
   assert(
     second.tick.machine.combo === "vermelho-par",
-    "sem gale: 12 e 1 só vermelho → padrão pode mudar para Vermelho + Par",
+    "sem gale: 12 e 20 só par → padrão pode mudar para Vermelho + Par",
   );
 }
 
@@ -211,7 +241,7 @@ function placeAndSpin(
 {
   const engine = createOneWin2fEngine({ maxRecovery: 8 });
   engine.ingestHistorySnapshot([
-    { number: 12, gameId: "g1" },
+    { number: 30, gameId: "g1" },
     { number: 2, gameId: "g0" },
   ]);
   assert(engine.getState().machine.combo === "vermelho-par", "motor: só Par → Vermelho + Par");
@@ -220,10 +250,29 @@ function placeAndSpin(
 {
   const engine = createOneWin2fEngine({ maxRecovery: 8 });
   engine.ingestHistorySnapshot([
-    { number: 12, gameId: "g1" },
+    { number: 30, gameId: "g1" },
     { number: 1, gameId: "g0" },
   ]);
   assert(engine.getState().machine.combo === "vermelho-par", "motor: só Vermelho → Vermelho + Par");
+}
+
+{
+  const engine = createOneWin2fEngine({ maxRecovery: 8 });
+  const snap = engine.ingestHistorySnapshot([
+    { number: 9, gameId: "g1" },
+    { number: 11, gameId: "g0" },
+  ]);
+  assert(engine.getState().machine.combo === null, "motor: 11 e 9 não armam");
+  assert(snap?.active == null, "motor: 11 e 9 não abrem entrada");
+}
+
+{
+  const engine = createOneWin2fEngine({ maxRecovery: 8 });
+  engine.ingestHistorySnapshot([
+    { number: 12, gameId: "g1" },
+    { number: 11, gameId: "g0" },
+  ]);
+  assert(engine.getState().machine.combo === null, "motor: só altura não arma");
 }
 
 {
@@ -254,6 +303,25 @@ function placeAndSpin(
   assert(loss?.flash?.kind === "loss", "motor: 12 após 1 é derrota");
   assert(loss?.machine.combo === "preto-impar", "motor: gale pendente mantém Preto + Ímpar após 12 e 1");
   assert(loss?.recovery === 1, "motor: gale sobe para 1 sem trocar a combinação");
+}
+
+{
+  const engine = createOneWin2fEngine({ maxRecovery: 8 });
+  engine.ingestHistorySnapshot([
+    { number: 17, gameId: "g1" },
+    { number: 23, gameId: "g0" },
+  ]);
+  engine.markBetPlaced();
+  const tie = engine.ingestSpin(20, "g2");
+  assert(tie?.flash?.kind === "tie", "motor: 20 é empate");
+  engine.markBetPlaced();
+  const loss = engine.ingestSpin(12, "g3");
+  assert(loss?.flash?.kind === "loss", "motor: 12 após 20 é derrota");
+  assert(
+    loss?.machine.combo === "preto-impar",
+    "motor: gale pendente mantém Preto + Ímpar mesmo com 12 e 20 só par",
+  );
+  assert(loss?.recovery === 1, "motor: gale sobe para 1 com gatilho da outra combinação");
 }
 
 {

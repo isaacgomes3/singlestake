@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "stake37 — 1win cor/paridade",
   "version": "1.4.0",
-  "description": "Preto+Ímpar ou Vermelho+Par — gatilho nos dois últimos números (cor ou paridade).",
+  "description": "Preto+Ímpar ou Vermelho+Par — gatilho nos dois últimos números (cor, altura ou paridade).",
   "permissions": [
     "tabs",
     "storage",

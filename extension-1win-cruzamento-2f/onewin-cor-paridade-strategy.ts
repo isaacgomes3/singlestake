@@ -2,13 +2,13 @@
  * 1win Portuguese Roulette — combinação persistente cor + paridade.
  *
  * Combinações: Preto+Ímpar e Vermelho+Par.
- * Gatilho: os dois últimos números partilham exactamente um factor (cor ou paridade).
- * Altura não entra. Zero num dos dois últimos não forma gatilho novo.
+ * Gatilho: os dois últimos números partilham exactamente um factor (cor, altura ou paridade).
+ * Só altura em comum não abre combinação nova. Zero num dos dois últimos não forma gatilho.
  * Com gale pendente, derrota e zero mantêm a combinação; a troca de padrão
  * só ocorre quando não há gale pendente.
  */
 
-import { colorOf, parityOf } from "../src/lib/roulette/streetPairTrigger";
+import { colorOf, heightOf, parityOf } from "../src/lib/roulette/streetPairTrigger";
 import type { DoisFatoresFactor } from "../src/lib/roulette/doisFatoresStrategy";
 
 export const ONEWIN_CP_MAX_RECOVERY = 8;
@@ -165,21 +165,35 @@ export function factorsForCombo(combo: OneWinCpComboId): {
 
 /**
  * Os dois últimos números (qualquer ordem). Devolve a combinação do gatilho
- * só quando partilham exactamente um factor entre cor e paridade.
+ * só quando partilham exactamente um factor entre cor, altura e paridade.
+ * Só baixo ou só alto não abre combinação: a altura sozinha não define
+ * Preto+Ímpar nem Vermelho+Par.
  */
 export function triggerComboFromLastTwo(a: number, b: number): OneWinCpComboId | null {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
   if (a === 0 || b === 0) return null;
   const colorA = colorOf(a);
   const colorB = colorOf(b);
+  const heightA = heightOf(a);
+  const heightB = heightOf(b);
   const parityA = parityOf(a);
   const parityB = parityOf(b);
-  if (colorA === "Zero" || colorB === "Zero" || parityA === "Zero" || parityB === "Zero") {
+  if (
+    colorA === "Zero" ||
+    colorB === "Zero" ||
+    heightA === "Zero" ||
+    heightB === "Zero" ||
+    parityA === "Zero" ||
+    parityB === "Zero"
+  ) {
     return null;
   }
   const sameColor = colorA === colorB;
+  const sameHeight = heightA === heightB;
   const sameParity = parityA === parityB;
-  if (sameColor === sameParity) return null;
+  const shared = Number(sameColor) + Number(sameHeight) + Number(sameParity);
+  if (shared !== 1) return null;
+  if (sameHeight) return null;
   if (sameParity) {
     return parityA === "Impar" ? "preto-impar" : "vermelho-par";
   }

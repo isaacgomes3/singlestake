@@ -45,6 +45,10 @@ var SinglestakeOneWin2f = (() => {
     if (n === 0) return "Zero";
     return RED.has(n) ? "Vermelho" : "Preto";
   }
+  function heightOf(n) {
+    if (n === 0) return "Zero";
+    return n <= 18 ? "Baixo" : "Alto";
+  }
   function parityOf(n) {
     if (n === 0) return "Zero";
     return n % 2 === 0 ? "Par" : "Impar";
@@ -162,14 +166,19 @@ var SinglestakeOneWin2f = (() => {
     if (a === 0 || b === 0) return null;
     const colorA = colorOf(a);
     const colorB = colorOf(b);
+    const heightA = heightOf(a);
+    const heightB = heightOf(b);
     const parityA = parityOf(a);
     const parityB = parityOf(b);
-    if (colorA === "Zero" || colorB === "Zero" || parityA === "Zero" || parityB === "Zero") {
+    if (colorA === "Zero" || colorB === "Zero" || heightA === "Zero" || heightB === "Zero" || parityA === "Zero" || parityB === "Zero") {
       return null;
     }
     const sameColor = colorA === colorB;
+    const sameHeight = heightA === heightB;
     const sameParity = parityA === parityB;
-    if (sameColor === sameParity) return null;
+    const shared = Number(sameColor) + Number(sameHeight) + Number(sameParity);
+    if (shared !== 1) return null;
+    if (sameHeight) return null;
     if (sameParity) {
       return parityA === "Impar" ? "preto-impar" : "vermelho-par";
     }

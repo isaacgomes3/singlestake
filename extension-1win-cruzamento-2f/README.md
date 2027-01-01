@@ -8,13 +8,15 @@ URL: https://1wldzp.life/pt/casino/play/v_pragmatic:1winportugueseroulette
 
 Usa só duas combinações: **Preto + Ímpar** e **Vermelho + Par**.
 
-Gatilho: olhar os **dois últimos números**. Só cor e paridade entram; altura não.
+Gatilho: olhar os **dois últimos números**. Contam cor, altura (baixo 1–18 / alto 19–36) e paridade. O gatilho só vale com **exactamente um** factor em comum.
 
 - Só Ímpar em comum → Preto + Ímpar. Ex.: 23 e 17
 - Só Preto em comum → Preto + Ímpar. Ex.: 6 e 31
 - Só Par em comum → Vermelho + Par
 - Só Vermelho em comum → Vermelho + Par
-- Cor e paridade em comum, ou nenhum factor em comum → o padrão não muda
+- Só Baixo ou só Alto em comum → não abre combinação nova
+- Dois ou três factores em comum → não é gatilho e o padrão não muda. Ex.: 11 e 9 partilham baixo e ímpar
+- Nenhum factor em comum → o padrão não muda
 - Zero num dos dois últimos números → não forma gatilho novo
 
 Depois da entrada, segue a mesma combinação até o padrão mudar (gatilho da outra combinação). Um gatilho da mesma combinação mantém a entrada.
