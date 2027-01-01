@@ -19,16 +19,23 @@ Gatilho: olhar os **dois últimos números**. Contam cor, altura (baixo 1–18 /
 - Nenhum factor em comum → o padrão não muda
 - Zero num dos dois últimos números → não forma gatilho novo
 
-Depois da entrada, segue a mesma combinação até o padrão mudar (gatilho da outra combinação). Um gatilho da mesma combinação mantém a entrada.
+Depois da entrada, segue a mesma combinação até um gatilho novo. Um gatilho da mesma combinação mantém a entrada.
+
+O gale **não trava** a combinação. Depois de cada giro, inclusive derrota e zero:
+
+- Se os dois últimos números formarem um gatilho, a combinação passa a ser a desse gatilho.
+- Se o gatilho for do outro padrão, a entrada muda para esse padrão.
+- Se houver gale pendente, o gale continua, mas na combinação actualizada.
+- Se não houver gatilho novo, mantém a combinação actual. Se a perda tiver subido o gale, o gale segue nessa mesma combinação.
+
+Exemplo: Preto + Ímpar, perda, e os dois últimos formam Vermelho + Par (30 e 5 partilham só vermelho) → a entrada passa a Vermelho + Par e o gale segue nesse padrão.
 
 Resultado, com os dois factores da combinação activa:
 
-- Vitória: os dois factores acertam. Fecha o gale e volta à stake base. A combinação continua.
-- Derrota: os dois factores falham. Com gale, mantém a **mesma combinação** e sobe o gale, mesmo que os dois últimos números formem gatilho da outra combinação. Sem gale, stake única; o padrão pode mudar se houver gatilho da outra combinação.
-- Zero: tratado como derrota, com a mesma regra de gale.
-- Empate (um factor acerta e o outro falha): não sobe gale; mantém entrada e stake. Se não houver gale pendente, o padrão pode mudar.
-
-A troca de padrão só acontece quando **não há gale pendente**: após vitória, empate, ou derrota/zero no modo sem gale.
+- Vitória: os dois factores acertam. Fecha o gale e volta à stake base. A combinação continua, salvo gatilho novo.
+- Derrota: os dois factores falham. Com gale, sobe o gale. A combinação segue a regra do gatilho acima. Sem gale, stake única.
+- Zero: tratado como derrota, com a mesma regra de gale e de gatilho. Zero num dos dois últimos números não forma gatilho novo, por isso a combinação fica.
+- Empate (um factor acerta e o outro falha): não sobe gale; mantém a stake. O padrão pode mudar se os dois últimos números formarem gatilho.
 
 **Modo sem gale** no painel: stake única, sem Dobrar, mesmo depois de perder.
 

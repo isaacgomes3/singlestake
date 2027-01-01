@@ -300,9 +300,7 @@ var SinglestakeOneWin2f = (() => {
       pendingRecovery: Math.max(0, Math.floor(restored?.pendingRecovery ?? restored?.recovery ?? 0)),
       triggerNumbers: restored?.triggerNumbers ?? null
     };
-    if (machine.recovery <= 0) {
-      machine = applyTrigger(machine, historyNewestFirst);
-    }
+    machine = applyTrigger(machine, historyNewestFirst);
     if (machine.combo) {
       machine = armCycle(machine, historyNewestFirst, head);
     } else {
@@ -414,9 +412,7 @@ var SinglestakeOneWin2f = (() => {
         };
       }
     }
-    if (nextMachine.recovery <= 0) {
-      nextMachine = applyTrigger(nextMachine, historyNewestFirst);
-    }
+    nextMachine = applyTrigger(nextMachine, historyNewestFirst);
     if (nextMachine.combo) {
       nextMachine = armCycle(nextMachine, historyNewestFirst, head);
     } else {

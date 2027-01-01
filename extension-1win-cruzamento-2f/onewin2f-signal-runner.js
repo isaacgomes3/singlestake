@@ -758,18 +758,18 @@ async function processEngineResultLocked(result, mesaUrl, cfg) {
     const idleReason = cycleClosed
       ? flashKind === "tie"
         ? idleRecovery > 0
-          ? `Empate — mantém a combinação · gale ${idleRecovery}`
-          : "Empate — mantém a combinação e a stake"
+          ? `Empate — stake mantida · gale ${idleRecovery}`
+          : "Empate — stake mantida"
         : flashKind === "loss"
           ? idleRecovery > 0
-            ? `Derrota — mantém a combinação · gale ${idleRecovery}`
+            ? `Derrota — gale ${idleRecovery}`
             : idleRecovery === 0 && (result.stats?.losses ?? 0) > 0
-              ? "Derrota — mantém a combinação · stake base"
-              : "Derrota — mantém a combinação"
+              ? "Derrota — stake base"
+              : "Derrota"
           : flashKind === "win"
-            ? "Vitória — combinação continua · stake base"
+            ? "Vitória — stake base"
             : idleRecovery > 0
-              ? `Mantém a combinação · gale ${idleRecovery}`
+              ? `Gale ${idleRecovery}`
               : "Aguarda gatilho cor/paridade"
       : isAwaitingReference(pausedCycle)
         ? `Aguarda referência na pos${pausedCycle.active?.criticalPosition ?? "?"} · gale ${pausedCycle.recovery ?? 0}`
