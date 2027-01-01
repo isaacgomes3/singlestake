@@ -712,11 +712,19 @@ async function fillWithNumpad(tabId, formatted) {
     }
   }
 
+  const missing = [...new Set(formatted.split(""))].filter((ch) => !snap.numpad?.digits?.[ch]);
+  if (missing.length) {
+    return {
+      ok: false,
+      detail: `O teclado não tem a tecla em falta: ${missing.map((key) => (key === "." ? "ponto" : key)).join(", ")}. APOSTA não foi clicada.`,
+    };
+  }
+
   for (const ch of formatted) {
     snap = await scanTab(tabId);
     const key = snap.numpad?.digits?.[ch];
     if (!key) {
-      return { ok: false, detail: `Tecla ${ch} do valor da aposta não encontrada.` };
+      return { ok: false, detail: `O teclado não tem a tecla em falta: ${ch === "." ? "ponto" : ch}. APOSTA não foi clicada.` };
     }
     const typed = await clickTarget(tabId, {
       ...key,
@@ -767,9 +775,10 @@ function fillFailureDetail(snap, formatted, meta) {
   return `O valor da aposta não entrou no jogo (campo em ${snap.amountValue ?? "vazio"}, definido ${formatted}). Lista de valores: ${list}. Valores mostrados: ${shown}. Clique no valor: ${click}. No ponto da aba: ${tabHit}. No ponto do iframe: ${frameHit}. APOSTA não foi clicada.`;
 }
 
-async function waitForStakePresets(tabId) {
+async function waitForStakeEntry(tabId) {
   for (let i = 0; i < 8; i++) {
     const snap = await scanTab(tabId);
+    if (snap.numpad) return snap;
     if (snap.stakePresets?.values?.length) return snap;
     await sleep(150);
   }
@@ -800,12 +809,21 @@ async function fillAmountOnTab(tabId, amount) {
   if (!openList.ok) return openList;
   meta.click = openList;
 
-  snap = await waitForStakePresets(tabId);
-  if (!snap.stakePresets && snap.amountField) {
+  snap = await waitForStakeEntry(tabId);
+  if (!snap.numpad && !snap.stakePresets && snap.amountField) {
     const retry = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
     if (!retry.ok) return retry;
     meta.click = retry;
-    snap = await waitForStakePresets(tabId);
+    snap = await waitForStakeEntry(tabId);
+  }
+
+  if (snap.numpad) {
+    const padded = await fillWithNumpad(tabId, formatted);
+    if (!padded.ok) return padded;
+    const checked = await confirmAmount(tabId, formatted);
+    if (checked.ok) return { ok: true };
+    snap = checked.snap;
+    return { ok: false, detail: fillFailureDetail(snap, formatted, meta) };
   }
 
   if (snap.stakePresets?.values?.length) {
@@ -830,14 +848,6 @@ async function fillAmountOnTab(tabId, amount) {
     if (checked.ok) return { ok: true };
     snap = checked.snap;
     return { ok: false, detail: fillFailureDetail(snap, formatted, meta) };
-  }
-
-  if (snap.numpad) {
-    const padded = await fillWithNumpad(tabId, formatted);
-    if (!padded.ok) return padded;
-    const checked = await confirmAmount(tabId, formatted);
-    if (checked.ok) return { ok: true };
-    snap = checked.snap;
   }
 
   return {

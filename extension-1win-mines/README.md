@@ -9,7 +9,7 @@ URL: https://1wldzp.life/pt/casino/play/v_spribe:mines
 1. Depois de abrir ou actualizar a página, espera o ecrã **Moeda de saldo do jogo** e clica em **Jogar**. Não clica em **Modo demo**.
 2. Se o tabuleiro já estiver aberto e **Jogar** não aparecer, segue o ciclo.
 3. Preenche o campo **Aposta USD** com o **Valor da aposta** definido no painel.
-4. Clica no número do campo **Aposta USD**. O clique soma a posição do iframe na página. Na 1win isso abre a lista de valores prontos. A extensão clica no valor igual ao **Valor da aposta** e só depois clica em **APOSTA**, quando o campo mostrar esse valor. Se a lista não abrir, o painel diz a coordenada da aba e a do iframe. Se o valor não estiver na lista, não clica em **APOSTA** e o painel diz quais valores o jogo mostrou.
+4. Clica no número do campo **Aposta USD**. O clique soma a posição do iframe na página. Se abrirem teclas 0-9, a extensão trata isso como teclado e digita o **Valor da aposta**. As teclas 1 a 9 não são valores prontos da aposta. Se o teclado não tiver alguma tecla, não clica em **APOSTA** e diz qual tecla faltou. Se abrir uma lista de valores com casas decimais, clica no valor igual ao **Valor da aposta**. Só clica em **APOSTA** quando o campo mostrar esse valor. Se nada abrir, o painel diz a coordenada da aba e a do iframe.
 5. Não clica nas casas da grelha nem em **ALEATÓRIO**.
 6. Espera 2 segundos, actualiza a página e repete. Não espera o fim da ronda, o saque automático nem o botão **LEVANTAR**.
 7. Soma o **Valor da aposta** depois de um clique em **APOSTA** feito com o valor certo.

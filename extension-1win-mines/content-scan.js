@@ -147,6 +147,7 @@
         }
         continue;
       }
+      if (isKeypadKeyElement(el)) continue;
       const own = textOf(el);
       if (!isAmountText(own)) continue;
       const childHasSame = [...el.children].some((child) => visible(child) && textOf(child) === own);
@@ -171,11 +172,28 @@
     return value.toFixed(2);
   }
 
+  function keypadKeyText(raw) {
+    const text = String(raw || "").replace(/\s+/g, "");
+    if (/^[0-9]$/.test(text) || text === "." || text === ",") return text;
+    return null;
+  }
+
+  function isKeypadKeyElement(el) {
+    if (!el || !visible(el)) return false;
+    const key = keypadKeyText(el instanceof HTMLInputElement ? el.value : textOf(el));
+    if (!key) return false;
+    const childSame = [...el.children].some((child) => visible(child) && keypadKeyText(textOf(child)) === key);
+    return !childSame;
+  }
+
   function leafAmountNodes() {
     const hits = [];
     for (const el of allElements()) {
       if (!visible(el)) continue;
-      const key = amountKey(el instanceof HTMLInputElement ? el.value : textOf(el));
+      if (isKeypadKeyElement(el)) continue;
+      const raw = el instanceof HTMLInputElement ? el.value : textOf(el);
+      if (!/[.,]/.test(String(raw || ""))) continue;
+      const key = amountKey(raw);
       if (!key) continue;
       const childSame = [...el.children].some((child) => {
         if (!visible(child)) return false;
@@ -316,33 +334,38 @@
   }
 
   function findNumpad() {
-    const root =
-      document.querySelector("app-numpad") ||
-      allElements().find((el) => /numpad/i.test(String(el.className || "")));
-    const scope = root && visible(root) ? root : document;
-    const buttons = [...scope.querySelectorAll("button, [role='button'], div, span")].filter(visible);
     const digits = {};
+    for (const el of allElements()) {
+      if (!isKeypadKeyElement(el)) continue;
+      const key = keypadKeyText(textOf(el));
+      if (!key || digits[key]) continue;
+      digits[key] = targetOf(el, "numpad", key);
+    }
+    if (!digits["."] && digits[","]) digits["."] = digits[","];
+    const digitCount = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].filter((key) => digits[key]).length;
+    if (digitCount < 8) return null;
+
     let back = null;
     let done = null;
-    for (const btn of buttons) {
-      const t = textOf(btn);
-      if (/^[0-9.]$/.test(t) && !digits[t]) digits[t] = targetOf(btn, "numpad", t);
-      if (btn.classList?.contains("btn-done") || t === "✓" || /^ok$/i.test(t)) {
-        done = { ...targetOf(btn, "numpad-done", t), kind: "numpad-done" };
+    for (const el of allElements()) {
+      if (!visible(el)) continue;
+      const t = textOf(el);
+      const label = `${t} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""}`;
+      if (!back && (/^(⌫|←|×|x)$/i.test(t) || /backspace|apagar|limpar|delete/i.test(label))) {
+        back = { ...targetOf(el, "numpad-back", t || "apagar"), kind: "numpad-back" };
+      }
+      if (!done && (el.classList?.contains("btn-done") || t === "✓" || /^(ok|confirmar|done)$/i.test(t))) {
+        done = { ...targetOf(el, "numpad-done", t), kind: "numpad-done" };
       }
     }
-    if (!digits["0"] || !digits["1"]) return null;
-    const backBtn = buttons.find((btn) => {
-      const t = textOf(btn);
-      return (!t || /⌫|back|apagar/i.test(t)) && btn.getBoundingClientRect().width > 8;
-    });
-    if (backBtn) back = { ...targetOf(backBtn, "numpad-back", textOf(backBtn)), kind: "numpad-back" };
-    if (!done) {
-      const doneBtn = buttons.find((btn) => btn.classList?.contains("btn-done"));
-      if (doneBtn) done = { ...targetOf(doneBtn, "numpad-done", ""), kind: "numpad-done" };
-    }
-    if (!done) return null;
-    return { digits, back, done, href: location.href };
+    return {
+      digits,
+      back,
+      done,
+      href: location.href,
+      isTop: window === window.top,
+      keys: Object.keys(digits).sort(),
+    };
   }
 
   function scan() {
