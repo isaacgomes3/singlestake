@@ -175,7 +175,7 @@
 
     const frame = document.createElement("iframe");
     frame.id = FRAME_ID;
-    frame.title = "stake37 configuração 1win 2F";
+    frame.title = "stake37 configuração 1win cor/paridade";
     frame.src = chrome.runtime.getURL("popup.html");
     frame.setAttribute("allow", "clipboard-read; clipboard-write");
 

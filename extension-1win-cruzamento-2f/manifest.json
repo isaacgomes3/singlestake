@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "stake37 — 1win Cruzamento 2F",
-  "version": "1.3.9",
-  "description": "Gatilho 2×4 — 6s; limpa indicação no liquidar (não rearma no mesmo giro).",
+  "name": "stake37 — 1win cor/paridade",
+  "version": "1.4.0",
+  "description": "Preto+Ímpar ou Vermelho+Par — gatilho nos dois últimos números (cor ou paridade).",
   "permissions": [
     "tabs",
     "storage",
@@ -68,6 +68,6 @@
     }
   ],
   "action": {
-    "default_title": "stake37 1win 2F Cruzamento"
+    "default_title": "stake37 1win cor/paridade"
   }
 }
