@@ -320,7 +320,7 @@ async function measureFrameOffsetViaCdp(tabId, frameHref) {
       const match = frames.find((item) => /spribe|mines/i.test(item.frame.url || ""));
       if (match) path = findFramePath(root, match.frame.url, []);
     }
-    if (!path || path.length <= 1) return { left: 0, top: 0 };
+    if (!path || path.length <= 1) return null;
 
     let left = 0;
     let top = 0;
@@ -346,7 +346,7 @@ async function computeTabAbsCoords(tabId, localX, localY, frameHref, isTop) {
   const lx = Number(localX);
   const ly = Number(localY);
   if (!Number.isFinite(lx) || !Number.isFinite(ly)) {
-    return { x: Number(localX) || 0, y: Number(localY) || 0 };
+    return { ok: false, detail: "Coordenada do clique inválida." };
   }
 
   let host = "";
@@ -357,11 +357,18 @@ async function computeTabAbsCoords(tabId, localX, localY, frameHref, isTop) {
   }
 
   if (isTop === true) {
-    return { x: lx, y: ly };
+    return { ok: true, x: lx, y: ly, left: 0, top: 0 };
   }
 
   const cdpOff = await measureFrameOffsetViaCdp(tabId, frameHref);
-  if (cdpOff) return { x: lx + cdpOff.left, y: ly + cdpOff.top };
+  if (cdpOff) {
+    return { ok: true, x: lx + cdpOff.left, y: ly + cdpOff.top, left: cdpOff.left, top: cdpOff.top };
+  }
+
+  const topOff = await measureGameIframeOffsetFromTop(tabId, frameHref);
+  if (topOff) {
+    return { ok: true, x: lx + topOff.left, y: ly + topOff.top, left: topOff.left, top: topOff.top };
+  }
 
   try {
     const results = await chrome.scripting.executeScript({
@@ -406,19 +413,15 @@ async function computeTabAbsCoords(tabId, localX, localY, frameHref, isTop) {
       .filter((h) => h && Number.isFinite(h.x) && Number.isFinite(h.y));
 
     const full = hits.find((h) => h.partial !== true);
-    if (full) return { x: full.x, y: full.y };
-
-    const off = await measureGameIframeOffsetFromTop(tabId, frameHref);
-    if (off) return { x: lx + off.left, y: ly + off.top };
-
-    if (hits[0]) return { x: hits[0].x, y: hits[0].y };
+    if (full) return { ok: true, x: full.x, y: full.y, left: full.x - lx, top: full.y - ly };
   } catch {
-    /* fallback abaixo */
+    /* sem conversão pelo frameElement */
   }
 
-  const off = await measureGameIframeOffsetFromTop(tabId, frameHref);
-  if (off) return { x: lx + off.left, y: ly + off.top };
-  return { x: lx, y: ly };
+  return {
+    ok: false,
+    detail: "Não foi possível medir o iframe do jogo. O clique não usou a coordenada local como se fosse a da aba.",
+  };
 }
 
 chrome.debugger.onDetach.addListener((source) => {
@@ -519,16 +522,45 @@ async function clickTarget(tabId, target) {
     return { ok: false, detail: `Debugger: ${attach.detail} (feche DevTools nessa aba)` };
   }
   const abs = await computeTabAbsCoords(tabId, target.x, target.y, target.href || "", target.isTop);
+  if (!abs?.ok) {
+    return { ok: false, detail: abs?.detail || "Não foi possível converter a coordenada do iframe." };
+  }
   const clicked = await cdpViewportClick(tabId, abs.x, abs.y);
   if (!clicked.ok) return clicked;
+  const tabHit = await hitTestTab(tabId, abs.x, abs.y);
   return {
     ok: true,
     x: abs.x,
     y: abs.y,
     localX: target.x,
     localY: target.y,
+    offsetLeft: abs.left ?? 0,
+    offsetTop: abs.top ?? 0,
+    tabHit,
     detail: `Clique real · ${target.kind || target.text || "alvo"} · tab(${Math.round(abs.x)},${Math.round(abs.y)})`,
   };
+}
+
+async function hitTestTab(tabId, x, y) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: (px, py) => {
+        const el = document.elementFromPoint(Number(px), Number(py));
+        if (!el) return { ok: false, detail: "nada nesse ponto da aba" };
+        return {
+          ok: true,
+          tag: el.tagName,
+          text: String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40),
+          id: el.id || "",
+        };
+      },
+      args: [x, y],
+    });
+    return results[0]?.result ?? { ok: false, detail: "ponto da aba sem leitura" };
+  } catch (e) {
+    return { ok: false, detail: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 async function cdpInsertText(tabId, text) {
@@ -724,12 +756,15 @@ function fillFailureDetail(snap, formatted, meta) {
   const list = meta.listOpened ? "abriu" : "não abriu";
   const shown = Array.isArray(meta.values) && meta.values.length ? meta.values.join(", ") : "nenhum";
   const click = meta.click
-    ? `tab(${Math.round(meta.click.x)},${Math.round(meta.click.y)}) local(${Math.round(meta.click.localX)},${Math.round(meta.click.localY)})`
+    ? `aba(${Math.round(meta.click.x)},${Math.round(meta.click.y)}) iframe(${Math.round(meta.click.localX)},${Math.round(meta.click.localY)})`
     : "sem clique";
-  const hit = meta.hit?.ok
+  const frameHit = meta.hit?.ok
     ? `${meta.hit.tag || "?"} «${meta.hit.text || ""}»`
     : meta.hit?.detail || "desconhecido";
-  return `O valor da aposta não entrou no jogo (campo em ${snap.amountValue ?? "vazio"}, definido ${formatted}). Lista de valores: ${list}. Valores mostrados: ${shown}. Clique no valor: ${click}. No ponto: ${hit}. APOSTA não foi clicada.`;
+  const tabHit = meta.click?.tabHit?.ok
+    ? `${meta.click.tabHit.tag || "?"} «${meta.click.tabHit.text || meta.click.tabHit.id || ""}»`
+    : meta.click?.tabHit?.detail || "desconhecido";
+  return `O valor da aposta não entrou no jogo (campo em ${snap.amountValue ?? "vazio"}, definido ${formatted}). Lista de valores: ${list}. Valores mostrados: ${shown}. Clique no valor: ${click}. No ponto da aba: ${tabHit}. No ponto do iframe: ${frameHit}. APOSTA não foi clicada.`;
 }
 
 async function waitForStakePresets(tabId) {

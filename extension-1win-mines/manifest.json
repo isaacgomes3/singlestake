@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "stake37 — 1win Mines entrada",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Preenche o valor da aposta no Mines da 1win, clica Jogar e APOSTA, espera 2 segundos e actualiza até ao montante. Não clica nas casas nem em ALEATÓRIO.",
   "permissions": [
     "tabs",
