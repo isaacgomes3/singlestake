@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "stake37 — 1win Mines entrada",
+  "version": "1.0.5",
+  "description": "Preenche o valor da aposta no Mines da 1win, clica Jogar e APOSTA, espera 2 segundos e actualiza até ao montante. Não clica nas casas nem em ALEATÓRIO.",
+  "permissions": [
+    "tabs",
+    "storage",
+    "scripting",
+    "debugger",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "https://www.1wldzp.life/*",
+    "https://1wldzp.life/*",
+    "https://*.1wldzp.life/*",
+    "https://*.spribegaming.com/*",
+    "https://*.spribe.io/*",
+    "https://*.spribe.games/*",
+    "https://*.spribe.co/*",
+    "https://turbo.spribegaming.com/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.1wldzp.life/*",
+        "https://1wldzp.life/*",
+        "https://*.1wldzp.life/*"
+      ],
+      "js": [
+        "content-scan.js",
+        "content-panel.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.spribegaming.com/*",
+        "https://*.spribe.io/*",
+        "https://*.spribe.games/*",
+        "https://*.spribe.co/*",
+        "https://turbo.spribegaming.com/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content-scan.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "stake37 1win Mines"
+  }
+}
