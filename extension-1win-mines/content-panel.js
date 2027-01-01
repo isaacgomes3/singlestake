@@ -1,6 +1,6 @@
 /**
  * Painel fixo na página Mines da 1win.
- * Campo do montante, contador, Ligar e Parar.
+ * Valor da aposta, montante a ser apostado, já apostado, falta, Ligar e Parar.
  */
 (function () {
   if (window !== window.top) return;
@@ -97,15 +97,29 @@
     });
   }
 
+  function moneyText(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "—";
+    return n.toFixed(2);
+  }
+
   function render(root, state) {
     const amount = root.querySelector("[data-amount]");
+    const budget = root.querySelector("[data-budget]");
     const counter = root.querySelector("[data-counter]");
+    const spent = root.querySelector("[data-spent]");
+    const remaining = root.querySelector("[data-remaining]");
     const status = root.querySelector("[data-status]");
     const error = root.querySelector("[data-error]");
     if (document.activeElement !== amount) {
       amount.value = state.amount ?? "";
     }
+    if (document.activeElement !== budget) {
+      budget.value = state.budget ?? "";
+    }
     counter.textContent = String(state.counter ?? 0);
+    spent.textContent = moneyText(state.spent ?? 0);
+    remaining.textContent = state.remaining == null ? "—" : moneyText(state.remaining);
     status.textContent = state.status || "parado";
     error.textContent = state.error || "";
   }
@@ -133,6 +147,11 @@
         <label>Valor da aposta
           <input data-amount type="text" inputmode="decimal" placeholder="100.00" aria-label="Valor da aposta" />
         </label>
+        <label>Montante a ser apostado
+          <input data-budget type="text" inputmode="decimal" placeholder="500.00" aria-label="Montante a ser apostado" />
+        </label>
+        <div class="stat"><span>Já apostado</span><strong data-spent>0.00</strong></div>
+        <div class="stat"><span>Falta</span><strong data-remaining>—</strong></div>
         <div class="stat"><span>Apostas</span><strong data-counter>0</strong></div>
         <div class="row">
           <button type="button" class="on" data-start>Ligar</button>
@@ -141,28 +160,38 @@
         <div class="status">Estado: <span data-status>parado</span></div>
         <div class="error" data-error></div>
         <div class="note">
-          Depois de actualizar, clica em Jogar (não em Modo demo), preenche o valor da aposta e clica em APOSTA.
-          Não clica nas casas nem em ALEATÓRIO.
-          O Mines da Spribe só activa Levantar depois de abrir pelo menos uma casa.
-          Sem abrir casas, Levantar fica em 0.00. No demo Spribe a ronda fechou sozinha após cerca de 35s.
-          Se a ronda não terminar, o ciclo pára e este painel mostra o erro.
+          Valor da aposta é o valor de cada ronda, preenchido em Aposta USD.
+          Montante a ser apostado é o total. A extensão soma cada clique em APOSTA feito com o valor certo
+          e pára quando essa soma chega ao montante. Não começa outra ronda se a próxima aposta passar do que falta.
+          Depois de APOSTA espera 2 segundos, actualiza e repete. Não espera o fim da ronda.
+          Depois de actualizar, clica em Jogar (não em Modo demo). Não clica nas casas nem em ALEATÓRIO.
         </div>
       </div>
     `;
     mountEl.appendChild(root);
 
     const amount = root.querySelector("[data-amount]");
+    const budget = root.querySelector("[data-budget]");
+    const saveFields = () =>
+      send({ kind: "mines-set-amount", amount: amount.value }).then(() =>
+        send({ kind: "mines-set-budget", budget: budget.value }),
+      );
     amount.addEventListener("change", () => {
-      void send({ kind: "mines-set-amount", amount: amount.value }).then(() => refresh(root));
+      void saveFields().then(() => refresh(root));
     });
-    amount.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        amount.blur();
-      }
+    budget.addEventListener("change", () => {
+      void saveFields().then(() => refresh(root));
     });
+    for (const field of [amount, budget]) {
+      field.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          field.blur();
+        }
+      });
+    }
     root.querySelector("[data-start]").addEventListener("click", () => {
-      void send({ kind: "mines-set-amount", amount: amount.value })
+      void saveFields()
         .then(() => send({ kind: "mines-start" }))
         .then(() => refresh(root));
     });

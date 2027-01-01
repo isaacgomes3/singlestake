@@ -1,5 +1,5 @@
 /**
- * Máquina de estados Mines: refresh → Jogar → montante → APOSTA → espera → conta → refresh → repetir → parar.
+ * Máquina de estados Mines: refresh → Jogar → valor → APOSTA → 2s → refresh → montante.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -11,8 +11,11 @@ const MinesCycle = globalThis.MinesCycle;
 
 function makeWorld(options = {}) {
   const clicks = [];
+  const sleeps = [];
   let enabled = options.enabled !== false;
-  let amount = options.amount ?? "100.00";
+  let amount = options.amount ?? "50.00";
+  let budget = options.budget ?? "10000.00";
+  let spent = options.spent ?? 0;
   let counter = options.counter ?? 0;
   let ui = { phase: "idle", status: "parado", error: "" };
   let clock = 0;
@@ -26,22 +29,22 @@ function makeWorld(options = {}) {
   const missing = options.missing ?? null;
 
   const io = {
-    timeouts: { poll: 1, launch: 20, board: 20, accept: 20, cashout: 20 },
+    timeouts: { poll: 1, launch: 20, board: 20, afterBet: 2000 },
     now: () => clock,
     sleep: async (ms) => {
+      sleeps.push(ms);
       clock += ms;
-      if (screen === "waiting-cashout" && clock >= (options.cashoutAt ?? 8)) {
-        screen = "board";
-        accepted = false;
-        idle = true;
-        fieldValue = MinesCycle.formatAmount(amount) || fieldValue;
-      }
     },
     isEnabled: async () => enabled,
     setEnabled: async (value) => {
       enabled = value === true;
     },
     getAmount: async () => amount,
+    getBudget: async () => budget,
+    getSpent: async () => spent,
+    setSpent: async (value) => {
+      spent = value;
+    },
     getCounter: async () => counter,
     setCounter: async (value) => {
       counter = value;
@@ -71,26 +74,15 @@ function makeWorld(options = {}) {
           apostaBtn: null,
         };
       }
-      if (screen === "board") {
+      if (screen === "board" || screen === "waiting-cashout") {
         return {
           boardReady: true,
           amountField: { kind: "amount", x: 1, y: 1, href: "https://turbo.spribegaming.com/mines" },
           amountValue: fieldValue,
-          apostaBtn: idle ? { kind: "aposta", text: "APOSTA", x: 3, y: 3 } : null,
+          apostaBtn: screen === "board" && idle ? { kind: "aposta", text: "APOSTA", x: 3, y: 3 } : null,
           cashoutBtn: accepted ? { kind: "cashout", text: "LEVANTAR", x: 4, y: 4 } : null,
           betAccepted: accepted,
-          roundIdle: idle,
-        };
-      }
-      if (screen === "waiting-cashout") {
-        return {
-          boardReady: true,
-          amountField: { kind: "amount", x: 1, y: 1 },
-          amountValue: fieldValue,
-          apostaBtn: null,
-          cashoutBtn: { kind: "cashout", text: "LEVANTAR", x: 4, y: 4 },
-          betAccepted: true,
-          roundIdle: false,
+          roundIdle: idle && screen === "board",
         };
       }
       return { boardReady: false };
@@ -107,17 +99,16 @@ function makeWorld(options = {}) {
         return { ok: true };
       }
       if (target.kind === "aposta") {
-        if (options.rejectBet) return { ok: true };
         screen = "waiting-cashout";
         accepted = true;
         idle = false;
-        clock = 0;
         return { ok: true };
       }
       return { ok: true };
     },
     fillAmount: async (value) => {
       clicks.push("fill");
+      if (options.fillLeavesOldValue) return { ok: true };
       fieldValue = MinesCycle.formatAmount(value);
       return { ok: true };
     },
@@ -135,8 +126,12 @@ function makeWorld(options = {}) {
   return {
     io,
     clicks,
+    sleeps,
     get counter() {
       return counter;
+    },
+    get spent() {
+      return spent;
     },
     get reloads() {
       return reloads;
@@ -146,9 +141,6 @@ function makeWorld(options = {}) {
     },
     stop: () => {
       enabled = false;
-    },
-    setAmount: (value) => {
-      amount = value;
     },
   };
 }
@@ -162,6 +154,10 @@ assert.equal(MinesCycle.formatAmount(100), "100.00");
 assert.equal(MinesCycle.isForbiddenClick("random"), true);
 assert.equal(MinesCycle.isForbiddenClick("tile"), true);
 assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
+assert.equal(MinesCycle.canPlaceBet(50, 100, 50), true);
+assert.equal(MinesCycle.canPlaceBet(50, 100, 50.01), false);
+assert.equal(MinesCycle.remainingBudget(100, 40), 60);
+assert.equal(MinesCycle.defaultTimeouts.afterBet, 2000);
 
 {
   const world = makeWorld({ roundsUntilStop: 1 });
@@ -169,8 +165,11 @@ assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
   assert.equal(result.ok, true);
   assert.deepEqual(world.clicks, ["jogar", "fill", "aposta"]);
   assert.equal(world.counter, 1);
+  assert.equal(world.spent, 50);
   assert.equal(world.reloads, 1);
   assert.equal(world.ui.phase, "refreshing");
+  assert.ok(world.sleeps.includes(2000));
+  assert.equal(world.clicks.includes("cashout"), false);
 }
 
 {
@@ -179,6 +178,7 @@ assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
   assert.equal(rounds.filter((r) => r.ok).length, 2);
   assert.deepEqual(world.clicks, ["jogar", "fill", "aposta", "jogar", "fill", "aposta"]);
   assert.equal(world.counter, 2);
+  assert.equal(world.spent, 100);
   assert.equal(world.reloads, 2);
 }
 
@@ -200,12 +200,22 @@ assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
 }
 
 {
+  const world = makeWorld({ budget: "" });
+  const result = await MinesCycle.runMinesRound(world.io);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "invalid-budget");
+  assert.deepEqual(world.clicks, []);
+  assert.match(world.ui.error, /montante a ser apostado/i);
+}
+
+{
   const world = makeWorld({ missing: "aposta" });
   const result = await MinesCycle.runMinesRound(world.io);
   assert.equal(result.ok, false);
   assert.equal(result.reason, "aposta-missing");
   assert.equal(world.clicks.includes("aposta"), false);
   assert.equal(world.counter, 0);
+  assert.equal(world.spent, 0);
 }
 
 {
@@ -217,24 +227,34 @@ assert.equal(MinesCycle.isForbiddenClick("jogar"), false);
 }
 
 {
-  const world = makeWorld({ rejectBet: true });
+  const world = makeWorld({ fillLeavesOldValue: true });
   const result = await MinesCycle.runMinesRound(world.io);
   assert.equal(result.ok, false);
-  assert.equal(result.reason, "bet-not-accepted");
+  assert.equal(result.reason, "amount-mismatch");
+  assert.equal(world.clicks.includes("aposta"), false);
   assert.equal(world.counter, 0);
+  assert.equal(world.spent, 0);
+  assert.match(world.ui.error, /APOSTA não foi clicada/);
 }
 
 {
-  const world = makeWorld({ cashoutAt: 10_000, roundsUntilStop: 1 });
-  world.io.timeouts.cashout = 20;
-  const result = await MinesCycle.runMinesRound(world.io);
-  assert.equal(result.ok, false);
-  assert.equal(result.reason, "cashout-timeout");
-  assert.equal(result.counted, true);
+  const world = makeWorld({ amount: "50.00", budget: "100.00" });
+  const rounds = await MinesCycle.runMinesLoop(world.io);
+  assert.equal(rounds.filter((r) => r.ok).length, 2);
+  assert.equal(world.spent, 100);
+  assert.equal(world.counter, 2);
+  assert.equal(world.reloads, 1);
+  assert.match(world.ui.error, /atingido/i);
+}
+
+{
+  const world = makeWorld({ amount: "50.00", budget: "80.00" });
+  const rounds = await MinesCycle.runMinesLoop(world.io);
+  assert.equal(world.spent, 50);
   assert.equal(world.counter, 1);
-  assert.equal(world.clicks.includes("tile"), false);
-  assert.equal(world.clicks.includes("random"), false);
-  assert.match(world.ui.error, /não clica na grelha/i);
+  assert.equal(world.clicks.filter((k) => k === "aposta").length, 1);
+  assert.equal(rounds.at(-1).reason, "budget-reached");
+  assert.match(world.ui.error, /passa do montante restante/i);
 }
 
 {
@@ -276,4 +296,4 @@ assert.match(
   /Jogar=sim; campo=não; APOSTA=não/,
 );
 
-console.log("ok: ciclo Mines refresh → Jogar → valor da aposta → APOSTA → espera → conta → refresh → parar");
+console.log("ok: ciclo Mines refresh → Jogar → valor → APOSTA → 2s → refresh → montante");

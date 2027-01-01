@@ -129,7 +129,7 @@
         classInput.closest(".input-wrapper") ||
         classInput;
       return {
-        ...targetOf(wrap, "amount", textOf(wrap)),
+        ...targetOf(classInput, "amount", textOf(wrap)),
         value: parseAmountValue(textOf(classInput)) || textOf(classInput),
         inputKind: classInput instanceof HTMLInputElement ? "input" : "demo",
       };
@@ -164,8 +164,9 @@
         (nestedInput && nestedInput.value) ||
         parseAmountValue(textOf(wrap)) ||
         parseAmountValue(textOf(labelEl.parentElement || wrap));
+      const clickEl = nestedInput && visible(nestedInput) ? nestedInput : wrap;
       return {
-        ...targetOf(wrap, "amount", textOf(wrap) || textOf(labelEl)),
+        ...targetOf(clickEl, "amount", textOf(wrap) || textOf(labelEl)),
         value,
         inputKind: nestedInput ? "input" : "text",
       };
@@ -250,5 +251,56 @@
     };
   }
 
+  function findAmountElement() {
+    return (
+      document.querySelector(".bet-spinner .input") ||
+      document.querySelector(".input.roboto-font-b") ||
+      document.querySelector(".bet-input .input") ||
+      [...document.querySelectorAll("input")].find((el) => {
+        if (!visible(el)) return false;
+        const blob = `${el.name} ${el.placeholder} ${el.getAttribute("aria-label") || ""} ${el.className}`.toLowerCase();
+        return /aposta|bet|amount|valor|stake/.test(blob);
+      }) ||
+      null
+    );
+  }
+
+  function focusAmount() {
+    const el = findAmountElement();
+    if (!el) return { ok: false };
+    try {
+      el.focus?.();
+      if (el instanceof HTMLInputElement) {
+        el.select?.();
+      }
+    } catch {
+      /* ignore */
+    }
+    const snap = scan();
+    return { ok: true, value: snap.amountValue, inputKind: snap.amountField?.inputKind || null };
+  }
+
+  function writeAmount(raw) {
+    const formatted = String(raw || "").trim();
+    const el = findAmountElement();
+    if (!el) return { ok: false, detail: "campo em falta" };
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, "value");
+      desc?.set?.call(el, formatted);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: true, value: el.value, method: "input" };
+    }
+    if (el.isContentEditable) {
+      el.textContent = formatted;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return { ok: true, value: textOf(el), method: "editable" };
+    }
+    return { ok: false, detail: "campo não editável por script", value: scan().amountValue };
+  }
+
   window.__minesScan = scan;
+  window.__minesFocusAmount = focusAmount;
+  window.__minesWriteAmount = writeAmount;
 })();

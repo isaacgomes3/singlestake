@@ -6,6 +6,8 @@ importScripts("mines-cycle.js");
 
 const STORAGE = {
   amount: "minesAmount",
+  budget: "minesBudget",
+  spent: "minesSpent",
   counter: "minesCounter",
   enabled: "minesEnabled",
   status: "minesStatus",
@@ -48,8 +50,15 @@ function isMinesPageUrl(url) {
 
 async function readState() {
   const stored = await chrome.storage.local.get(Object.values(STORAGE));
+  const amount = stored[STORAGE.amount] ?? "";
+  const budget = stored[STORAGE.budget] ?? "";
+  const spent = Math.max(0, Number(stored[STORAGE.spent]) || 0);
+  const remaining = MinesCycle.remainingBudget(budget, spent);
   return {
-    amount: stored[STORAGE.amount] ?? "",
+    amount,
+    budget,
+    spent: Math.round(spent * 100) / 100,
+    remaining,
     counter: Math.max(0, Number(stored[STORAGE.counter]) || 0),
     enabled: stored[STORAGE.enabled] === true,
     status: stored[STORAGE.status] || MinesCycle.STATUS.idle,
@@ -61,6 +70,8 @@ async function readState() {
 async function writeState(patch) {
   const next = {};
   if (patch.amount != null) next[STORAGE.amount] = String(patch.amount);
+  if (patch.budget != null) next[STORAGE.budget] = String(patch.budget);
+  if (patch.spent != null) next[STORAGE.spent] = Math.max(0, Math.round((Number(patch.spent) || 0) * 100) / 100);
   if (patch.counter != null) next[STORAGE.counter] = Math.max(0, Number(patch.counter) || 0);
   if (patch.enabled != null) next[STORAGE.enabled] = patch.enabled === true;
   if (patch.status != null) next[STORAGE.status] = String(patch.status);
@@ -127,10 +138,22 @@ function mergeScans(scans, frameNotes) {
     list.find((s) => s.jogar)?.jogar ||
     null;
   const board = list.find((s) => s.boardReady) || null;
-  const amountField = board?.amountField || list.find((s) => s.amountField)?.amountField || null;
-  const apostaBtn = board?.apostaBtn || list.find((s) => s.apostaBtn)?.apostaBtn || null;
-  const cashoutBtn = board?.cashoutBtn || list.find((s) => s.cashoutBtn)?.cashoutBtn || null;
-  const numpad = list.find((s) => s.numpad)?.numpad || null;
+  const amountOwner = board || list.find((s) => s.amountField) || null;
+  const amountField = amountOwner?.amountField
+    ? { ...amountOwner.amountField, frameId: amountOwner.frameId }
+    : null;
+  const apostaOwner = board || list.find((s) => s.apostaBtn) || null;
+  const apostaBtn = apostaOwner?.apostaBtn
+    ? { ...apostaOwner.apostaBtn, frameId: apostaOwner.frameId }
+    : null;
+  const cashoutOwner = board || list.find((s) => s.cashoutBtn) || null;
+  const cashoutBtn = cashoutOwner?.cashoutBtn
+    ? { ...cashoutOwner.cashoutBtn, frameId: cashoutOwner.frameId }
+    : null;
+  const numpadOwner = list.find((s) => s.numpad) || null;
+  const numpad = numpadOwner?.numpad
+    ? { ...numpadOwner.numpad, frameId: numpadOwner.frameId }
+    : null;
   const amountValue = amountField?.value ?? board?.amountValue ?? null;
   const boardReady = Boolean(amountField && (apostaBtn || cashoutBtn));
   const betAccepted = Boolean(cashoutBtn) && !apostaBtn;
@@ -158,7 +181,9 @@ async function scanOneFrame(tabId, frameId) {
     target: { tabId, frameIds: [frameId] },
     func: () => window.__minesScan?.() ?? null,
   });
-  return injected[0]?.result ?? null;
+  const result = injected[0]?.result ?? null;
+  if (result) result.frameId = frameId;
+  return result;
 }
 
 async function scanTab(tabId) {
@@ -256,7 +281,63 @@ async function measureGameIframeOffsetFromTop(tabId, frameHref) {
   }
 }
 
-async function computeTabAbsCoords(tabId, localX, localY, frameHref) {
+function walkFrameTree(node, acc) {
+  if (!node?.frame) return acc;
+  acc.push({ node, frame: node.frame });
+  for (const child of node.childFrames || []) walkFrameTree(child, acc);
+  return acc;
+}
+
+function findFramePath(node, href, path) {
+  const url = String(node?.frame?.url || "").toLowerCase();
+  const wanted = String(href || "").toLowerCase();
+  if (wanted && url && (url === wanted || url.startsWith(wanted) || wanted.startsWith(url))) {
+    return [...path, node];
+  }
+  for (const child of node?.childFrames || []) {
+    const found = findFramePath(child, href, [...path, node]);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function measureFrameOffsetViaCdp(tabId, frameHref) {
+  if (!frameHref) return null;
+  try {
+    await chrome.debugger.sendCommand({ tabId }, "DOM.enable");
+    await chrome.debugger.sendCommand({ tabId }, "Page.enable");
+    const tree = await chrome.debugger.sendCommand({ tabId }, "Page.getFrameTree");
+    const root = tree?.frameTree;
+    if (!root) return null;
+    let path = findFramePath(root, frameHref, []);
+    if (!path) {
+      const frames = walkFrameTree(root, []);
+      const match = frames.find((item) => /spribe|mines/i.test(item.frame.url || ""));
+      if (match) path = findFramePath(root, match.frame.url, []);
+    }
+    if (!path || path.length <= 1) return { left: 0, top: 0 };
+
+    let left = 0;
+    let top = 0;
+    for (let i = 1; i < path.length; i++) {
+      const owner = await chrome.debugger.sendCommand({ tabId }, "DOM.getFrameOwner", {
+        frameId: path[i].frame.id,
+      });
+      const box = await chrome.debugger.sendCommand({ tabId }, "DOM.getBoxModel", {
+        backendNodeId: owner.backendNodeId,
+      });
+      const quad = box?.model?.content;
+      if (!Array.isArray(quad) || quad.length < 2) return null;
+      left += Number(quad[0]) || 0;
+      top += Number(quad[1]) || 0;
+    }
+    return { left, top };
+  } catch {
+    return null;
+  }
+}
+
+async function computeTabAbsCoords(tabId, localX, localY, frameHref, isTop) {
   const lx = Number(localX);
   const ly = Number(localY);
   if (!Number.isFinite(lx) || !Number.isFinite(ly)) {
@@ -269,6 +350,13 @@ async function computeTabAbsCoords(tabId, localX, localY, frameHref) {
   } catch {
     host = "";
   }
+
+  if (isTop === true) {
+    return { x: lx, y: ly };
+  }
+
+  const cdpOff = await measureFrameOffsetViaCdp(tabId, frameHref);
+  if (cdpOff) return { x: lx + cdpOff.left, y: ly + cdpOff.top };
 
   try {
     const results = await chrome.scripting.executeScript({
@@ -421,7 +509,11 @@ async function clickTarget(tabId, target) {
   if (/aleat[oó]rio|modo demo|^demo$/.test(label)) {
     return { ok: false, detail: `Clique bloqueado: ${target.text}` };
   }
-  const abs = await computeTabAbsCoords(tabId, target.x, target.y, target.href || "");
+  const attach = await ensureCdpAttached(tabId);
+  if (!attach.ok) {
+    return { ok: false, detail: `Debugger: ${attach.detail} (feche DevTools nessa aba)` };
+  }
+  const abs = await computeTabAbsCoords(tabId, target.x, target.y, target.href || "", target.isTop);
   const clicked = await cdpViewportClick(tabId, abs.x, abs.y);
   if (!clicked.ok) return clicked;
   return {
@@ -451,15 +543,172 @@ async function cdpInsertText(tabId, text) {
       windowsVirtualKeyCode: 65,
     });
     await chrome.debugger.sendCommand({ tabId }, "Input.insertText", { text });
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+    });
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+    });
     return { ok: true };
   } catch (e) {
     return { ok: false, detail: e instanceof Error ? e.message : String(e) };
   }
 }
 
+async function runInAmountFrame(tabId, amountField, func, args = []) {
+  const frameId = amountField?.frameId;
+  const target = frameId != null ? { tabId, frameIds: [frameId] } : { tabId, allFrames: true };
+  try {
+    await chrome.scripting.executeScript({
+      target: frameId != null ? { tabId, frameIds: [frameId] } : { tabId },
+      files: ["content-scan.js"],
+    });
+  } catch {
+    /* o frame pode já ter o script */
+  }
+  try {
+    const results = await chrome.scripting.executeScript({
+      target,
+      func,
+      args,
+    });
+    const hit = (results || []).map((r) => r.result).find((r) => r && r.ok);
+    return hit || results?.[0]?.result || { ok: false };
+  } catch (e) {
+    return { ok: false, detail: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function focusAmountOnTab(tabId, amountField) {
+  return runInAmountFrame(tabId, amountField, () => window.__minesFocusAmount?.() ?? { ok: false });
+}
+
+async function writeAmountOnTab(tabId, amountField, formatted) {
+  return runInAmountFrame(
+    tabId,
+    amountField,
+    (value) => window.__minesWriteAmount?.(value) ?? { ok: false },
+    [formatted],
+  );
+}
+
+async function typeAmountKeys(tabId, formatted) {
+  const attach = await ensureCdpAttached(tabId);
+  if (!attach.ok) return { ok: false, detail: `Debugger: ${attach.detail}` };
+  try {
+    for (let i = 0; i < 12; i++) {
+      await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Backspace",
+        code: "Backspace",
+        windowsVirtualKeyCode: 8,
+      });
+      await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Backspace",
+        code: "Backspace",
+        windowsVirtualKeyCode: 8,
+      });
+    }
+    for (const ch of formatted) {
+      await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: ch,
+        text: ch,
+        unmodifiedText: ch,
+      });
+      await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: ch,
+      });
+      await sleep(40);
+    }
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+    });
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+    });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, detail: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function confirmAmount(tabId, formatted) {
+  const snap = await scanTab(tabId);
+  return {
+    ok: MinesCycle.amountsEqual(snap.amountValue, formatted),
+    snap,
+  };
+}
+
+async function fillWithNumpad(tabId, formatted) {
+  let snap = await scanTab(tabId);
+  if (snap.numpad?.back) {
+    for (let i = 0; i < 10; i++) {
+      const cleared = await scanTab(tabId);
+      if (!cleared.amountValue) break;
+      await clickTarget(tabId, {
+        ...(cleared.numpad?.back || snap.numpad.back),
+        kind: "numpad",
+        href: cleared.numpad?.back?.href || snap.amountField?.href,
+        isTop: cleared.numpad?.back?.isTop ?? snap.amountField?.isTop,
+      });
+      await sleep(60);
+    }
+  }
+
+  for (const ch of formatted) {
+    snap = await scanTab(tabId);
+    const key = snap.numpad?.digits?.[ch];
+    if (!key) {
+      return { ok: false, detail: `Tecla ${ch} do valor da aposta não encontrada.` };
+    }
+    const typed = await clickTarget(tabId, {
+      ...key,
+      kind: "numpad",
+      href: key.href || snap.amountField?.href,
+      isTop: key.isTop ?? snap.amountField?.isTop,
+    });
+    if (!typed.ok) return typed;
+    await sleep(70);
+  }
+
+  snap = await scanTab(tabId);
+  if (snap.numpad?.done) {
+    const confirmed = await clickTarget(tabId, {
+      ...snap.numpad.done,
+      kind: "numpad-done",
+      href: snap.numpad.done.href || snap.amountField?.href,
+      isTop: snap.numpad.done.isTop ?? snap.amountField?.isTop,
+    });
+    if (!confirmed.ok) return confirmed;
+    await sleep(250);
+  }
+  return { ok: true };
+}
+
 async function fillAmountOnTab(tabId, amount) {
   const formatted = MinesCycle.formatAmount(amount);
   if (!formatted) return { ok: false, detail: "Valor da aposta inválido" };
+
+  const attach = await ensureCdpAttached(tabId);
+  if (!attach.ok) {
+    return { ok: false, detail: `Debugger: ${attach.detail} (feche DevTools nessa aba)` };
+  }
 
   let snap = await scanTab(tabId);
   if (MinesCycle.amountsEqual(snap.amountValue, formatted)) {
@@ -471,62 +720,54 @@ async function fillAmountOnTab(tabId, amount) {
 
   const openPad = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
   if (!openPad.ok) return openPad;
-  await sleep(350);
+  await sleep(400);
 
   snap = await scanTab(tabId);
-  if (!snap.numpad) {
+  if (!snap.numpad && snap.amountField) {
     const retry = await clickTarget(tabId, { ...snap.amountField, kind: "amount" });
     if (!retry.ok) return retry;
-    await sleep(350);
+    await sleep(400);
     snap = await scanTab(tabId);
   }
-  if (!snap.numpad) {
-    const typed = await cdpInsertText(tabId, formatted);
-    if (!typed.ok) {
-      return { ok: false, detail: typed.detail || "Não foi possível escrever o valor da aposta." };
-    }
+
+  if (snap.numpad) {
+    const padded = await fillWithNumpad(tabId, formatted);
+    if (!padded.ok) return padded;
+    const checked = await confirmAmount(tabId, formatted);
+    if (checked.ok) return { ok: true };
+    snap = checked.snap;
+  }
+
+  await focusAmountOnTab(tabId, snap.amountField);
+  const typed = await cdpInsertText(tabId, formatted);
+  if (typed.ok) {
     await sleep(250);
-    snap = await scanTab(tabId);
-    if (MinesCycle.amountsEqual(snap.amountValue, formatted)) return { ok: true };
-    return { ok: false, detail: "Teclado do valor da aposta não apareceu. APOSTA não foi clicada." };
+    const checked = await confirmAmount(tabId, formatted);
+    if (checked.ok) return { ok: true };
+    snap = checked.snap;
   }
 
-  if (snap.numpad.back) {
-    for (let i = 0; i < 10; i++) {
-      const cleared = await scanTab(tabId);
-      if (!cleared.amountValue) break;
-      await clickTarget(tabId, cleared.numpad?.back || snap.numpad.back);
-      await sleep(60);
-    }
+  await focusAmountOnTab(tabId, snap.amountField);
+  const keys = await typeAmountKeys(tabId, formatted);
+  if (keys.ok) {
+    await sleep(250);
+    const checked = await confirmAmount(tabId, formatted);
+    if (checked.ok) return { ok: true };
+    snap = checked.snap;
   }
 
-  for (const ch of formatted) {
-    snap = await scanTab(tabId);
-    const key = snap.numpad?.digits?.[ch];
-    if (!key) {
-      return { ok: false, detail: `Tecla ${ch} do valor da aposta não encontrada.` };
-    }
-    const typed = await clickTarget(tabId, { ...key, kind: "numpad" });
-    if (!typed.ok) return typed;
-    await sleep(70);
+  const written = await writeAmountOnTab(tabId, snap.amountField, formatted);
+  if (written?.ok) {
+    await sleep(200);
+    const checked = await confirmAmount(tabId, formatted);
+    if (checked.ok) return { ok: true };
+    snap = checked.snap;
   }
 
-  snap = await scanTab(tabId);
-  if (!snap.numpad?.done) {
-    return { ok: false, detail: "Botão de confirmar o valor da aposta não encontrado." };
-  }
-  const confirmed = await clickTarget(tabId, { ...snap.numpad.done, kind: "numpad-done" });
-  if (!confirmed.ok) return confirmed;
-  await sleep(250);
-
-  snap = await scanTab(tabId);
-  if (!MinesCycle.amountsEqual(snap.amountValue, formatted)) {
-    return {
-      ok: false,
-      detail: `Campo ficou em ${snap.amountValue ?? "vazio"} em vez de ${formatted}.`,
-    };
-  }
-  return { ok: true };
+  return {
+    ok: false,
+    detail: `O valor da aposta não entrou no jogo (campo em ${snap.amountValue ?? "vazio"}, definido ${formatted}). APOSTA não foi clicada.`,
+  };
 }
 
 async function waitTabComplete(tabId, timeoutMs) {
@@ -559,6 +800,15 @@ function makeIo(tabId, epoch) {
     async getAmount() {
       return (await readState()).amount;
     },
+    async getBudget() {
+      return (await readState()).budget;
+    },
+    async getSpent() {
+      return (await readState()).spent;
+    },
+    async setSpent(value) {
+      await writeState({ spent: value });
+    },
     async getCounter() {
       return (await readState()).counter;
     },
@@ -576,6 +826,7 @@ function makeIo(tabId, epoch) {
       });
     },
     async scan() {
+      await ensureCdpAttached(tabId);
       return scanTab(tabId);
     },
     async click(target) {
@@ -631,10 +882,12 @@ async function stopCycle() {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.get([STORAGE.counter, STORAGE.amount]).then((stored) => {
+  void chrome.storage.local.get([STORAGE.counter, STORAGE.amount, STORAGE.budget, STORAGE.spent]).then((stored) => {
     const patch = { [STORAGE.enabled]: false, [STORAGE.status]: MinesCycle.STATUS.idle };
     if (stored[STORAGE.counter] == null) patch[STORAGE.counter] = 0;
     if (stored[STORAGE.amount] == null) patch[STORAGE.amount] = "";
+    if (stored[STORAGE.budget] == null) patch[STORAGE.budget] = "";
+    if (stored[STORAGE.spent] == null) patch[STORAGE.spent] = 0;
     return chrome.storage.local.set(patch);
   });
 });
@@ -688,6 +941,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.kind === "mines-set-budget") {
+    const parsed = MinesCycle.parseAmount(message.budget);
+    const storedBudget = parsed == null ? String(message.budget ?? "").trim() : MinesCycle.formatAmount(parsed);
+    void writeState({ budget: storedBudget }).then((state) =>
+      sendResponse({
+        ok: parsed != null,
+        ...state,
+        error: parsed == null ? "Defina o montante a ser apostado antes de apostar." : "",
+      }),
+    );
+    return true;
+  }
+
   if (message.kind === "mines-start") {
     void (async () => {
       const state = await readState();
@@ -701,8 +967,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, ...next });
         return;
       }
+      if (MinesCycle.parseAmount(state.budget) == null) {
+        const next = await writeState({
+          enabled: false,
+          phase: "error",
+          status: MinesCycle.STATUS.error,
+          error: "Defina o montante a ser apostado antes de apostar.",
+        });
+        sendResponse({ ok: false, ...next });
+        return;
+      }
+      if (!MinesCycle.canPlaceBet(state.amount, state.budget, 0)) {
+        const next = await writeState({
+          enabled: false,
+          phase: "error",
+          status: MinesCycle.STATUS.error,
+          error: "O valor da aposta é maior do que o montante a ser apostado.",
+        });
+        sendResponse({ ok: false, ...next });
+        return;
+      }
       await writeState({
         enabled: true,
+        spent: 0,
         phase: "waiting_launch",
         status: MinesCycle.STATUS.waiting_launch,
         error: "",

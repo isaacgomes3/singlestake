@@ -10,7 +10,7 @@
     waiting_board: "a aguardar tabuleiro",
     filling: "a preencher",
     betting: "a apostar",
-    waiting_cashout: "a aguardar saque",
+    waiting_refresh: "a aguardar 2s",
     refreshing: "a actualizar",
     error: "erro",
   };
@@ -38,6 +38,25 @@
     const left = parseAmount(a);
     const right = parseAmount(b);
     return left != null && right != null && left === right;
+  }
+
+  function money(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return 0;
+    return Math.round(n * 100) / 100;
+  }
+
+  function remainingBudget(budget, spent) {
+    const total = parseAmount(budget);
+    if (total == null) return null;
+    return Math.max(0, Math.round((total - money(spent)) * 100) / 100);
+  }
+
+  function canPlaceBet(stake, budget, spent) {
+    const value = parseAmount(stake);
+    const total = parseAmount(budget);
+    if (value == null || total == null) return false;
+    return money(spent) + value <= total + 1e-9;
   }
 
   function isForbiddenClick(kind) {
@@ -73,8 +92,8 @@
   }
 
   /**
-   * Uma ronda: Jogar (se preciso) → preencher → APOSTA → esperar fim → refresh.
-   * Não incrementa o contador se a aposta não for aceite.
+   * Uma ronda: Jogar (se preciso) → preencher → APOSTA com o valor certo → 2s → refresh.
+   * Soma o valor da aposta só depois desse clique em APOSTA.
    */
   async function runMinesRound(io) {
     const amount = parseAmount(await io.getAmount());
@@ -85,6 +104,27 @@
         error: "Defina o valor da aposta antes de apostar.",
       });
       return { ok: false, reason: "invalid-amount", counted: false };
+    }
+
+    const budget = parseAmount(await io.getBudget?.());
+    if (budget == null) {
+      await io.setUi({
+        phase: "error",
+        status: STATUS.error,
+        error: "Defina o montante a ser apostado antes de apostar.",
+      });
+      return { ok: false, reason: "invalid-budget", counted: false };
+    }
+
+    const spent = money(await io.getSpent?.());
+    if (!canPlaceBet(amount, budget, spent)) {
+      await io.setUi({
+        phase: "idle",
+        status: STATUS.idle,
+        error: `A próxima aposta (${formatAmount(amount)}) passa do montante restante (${(remainingBudget(budget, spent) ?? 0).toFixed(2)}). Nada foi apostado.`,
+      });
+      await io.setEnabled(false);
+      return { ok: false, reason: "budget-reached", counted: false };
     }
 
     if (!(await io.isEnabled())) {
@@ -216,41 +256,24 @@
       return { ok: false, reason: "aposta-click-failed", counted: false };
     }
 
-    const accepted = await waitUntil(
-      io,
-      (s) => (s?.betAccepted ? "accepted" : null),
-      io.timeouts.accept,
-      io.timeouts.poll,
-    );
-    if (accepted.stopped) return { ok: false, reason: "stopped", counted: false };
-    if (!accepted.ok) {
-      await io.setUi({
-        phase: "error",
-        status: STATUS.error,
-        error: "A aposta não foi aceite. O contador não subiu.",
-      });
-      return { ok: false, reason: "bet-not-accepted", counted: false };
-    }
-
     const nextCount = (Number(await io.getCounter()) || 0) + 1;
     await io.setCounter(nextCount);
+    const nextSpent = Math.round((money(await io.getSpent?.()) + amount) * 100) / 100;
+    await io.setSpent?.(nextSpent);
 
-    await io.setUi({ phase: "waiting_cashout", status: STATUS.waiting_cashout, error: "" });
-    const settled = await waitUntil(
-      io,
-      (s) => (s?.roundIdle ? "idle" : null),
-      io.timeouts.cashout,
-      io.timeouts.poll,
-    );
-    if (settled.stopped) return { ok: false, reason: "stopped", counted: true, counter: nextCount };
-    if (!settled.ok) {
+    await io.setUi({ phase: "waiting_refresh", status: STATUS.waiting_refresh, error: "" });
+    await io.sleep(io.timeouts.afterBet ?? 2000);
+
+    const budgetAfter = parseAmount(await io.getBudget?.());
+    const spentAfter = money(await io.getSpent?.());
+    if (budgetAfter != null && spentAfter + 1e-9 >= budgetAfter) {
+      await io.setEnabled(false);
       await io.setUi({
-        phase: "error",
-        status: STATUS.error,
-        error:
-          "A ronda não terminou sozinha. O Mines da Spribe só activa Levantar depois de abrir casas; a extensão não clica na grelha nem em ALEATÓRIO.",
+        phase: "idle",
+        status: STATUS.idle,
+        error: `Montante a ser apostado atingido: ${spentAfter.toFixed(2)} de ${budgetAfter.toFixed(2)}.`,
       });
-      return { ok: false, reason: "cashout-timeout", counted: true, counter: nextCount };
+      return { ok: true, counted: true, counter: nextCount, budgetReached: true };
     }
 
     if (!(await io.isEnabled())) {
@@ -268,10 +291,11 @@
       const result = await runMinesRound(io);
       rounds.push(result);
       if (!result.ok) {
-        if (result.reason === "stopped") break;
+        if (result.reason === "stopped" || result.reason === "budget-reached") break;
         await io.setEnabled(false);
         break;
       }
+      if (result.budgetReached) break;
     }
     if (!(await io.isEnabled())) {
       const current = await io.getUi?.();
@@ -288,6 +312,8 @@
     parseAmount,
     formatAmount,
     amountsEqual,
+    remainingBudget,
+    canPlaceBet,
     isForbiddenClick,
     formatScanDiagnostic,
     runMinesRound,
@@ -296,8 +322,7 @@
       poll: 300,
       launch: 45000,
       board: 40000,
-      accept: 8000,
-      cashout: 60000,
+      afterBet: 2000,
     },
     sleepDefault,
   };
