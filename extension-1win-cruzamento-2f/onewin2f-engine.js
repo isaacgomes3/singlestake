@@ -89,7 +89,7 @@ var SinglestakeOneWin2f = (() => {
   // extension-1win-cruzamento-2f/onewin-cor-paridade-strategy.ts
   var ONEWIN_CP_MAX_RECOVERY = 8;
   var ONEWIN_CP_BET_DELAY_MS = 6e3;
-  var ONEWIN_CP_STAKE_UNITS = [1, 1, 2, 4, 8, 16, 32, 64, 128];
+  var ONEWIN_CP_STAKE_UNITS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
   var ONEWIN_CP_COMBOS = {
     "preto-impar": { id: "preto-impar", label: "Preto + \xCDmpar", color: "Preto", parity: "Impar" },
     "vermelho-par": { id: "vermelho-par", label: "Vermelho + Par", color: "Vermelho", parity: "Par" }
@@ -208,8 +208,8 @@ var SinglestakeOneWin2f = (() => {
     return ONEWIN_CP_STAKE_UNITS[idx];
   }
   function oneWinCpDoubleClicks(recovery) {
-    const units = oneWinCpStakeUnits(recovery);
-    return units <= 1 ? 0 : Math.round(Math.log2(units));
+    const idx = Math.min(Math.max(0, Math.floor(recovery)), ONEWIN_CP_STAKE_UNITS.length - 1);
+    return idx;
   }
   function oneWinCpBetDelayMs(_recovery = 0, _immediate = false) {
     return ONEWIN_CP_BET_DELAY_MS;

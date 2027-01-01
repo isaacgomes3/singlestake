@@ -30,7 +30,17 @@ Resultado, com os dois factores da combinação activa:
 
 A troca de padrão só acontece quando **não há gale pendente**: após vitória, empate, ou derrota/zero no modo sem gale.
 
-**Modo sem gale** no painel: stake única, sem recuperação. Com gale ligado, usa a progressão e o botão Dobrar.
+**Modo sem gale** no painel: stake única, sem Dobrar, mesmo depois de perder.
+
+Com gale ligado, a stake dobra a cada perda e a extensão clica **Dobrar** uma vez por gale:
+
+- Entrada (recovery 0): 1 unidade, sem Dobrar
+- Gale 1, primeira perda: 2 unidades, 1 Dobrar
+- Gale 2: 4 unidades, 2 Dobrar
+- Gale 3: 8 unidades, 3 Dobrar
+- e assim até 256 unidades no gale 8
+
+Vitória volta à stake base (1 unidade, sem Dobrar).
 
 ## Painel
 

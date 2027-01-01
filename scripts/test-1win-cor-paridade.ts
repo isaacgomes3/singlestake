@@ -4,6 +4,7 @@
 import {
   classifyComboRound,
   emptyOneWinCpStats,
+  oneWinCpDoubleClicks,
   oneWinCpStakeUnits,
   primeOneWinCpMachineFromHistory,
   tickOneWinCpPlacar,
@@ -41,6 +42,15 @@ assert(
   "só altura em comum → não abre combinação",
 );
 assert(triggerComboFromLastTwo(0, 17) === null, "zero num dos dois últimos não forma gatilho");
+
+assert(oneWinCpStakeUnits(0) === 1, "recovery 0 → 1 unidade");
+assert(oneWinCpDoubleClicks(0) === 0, "recovery 0 → 0 Dobrar");
+assert(oneWinCpStakeUnits(1) === 2, "recovery 1 → 2 unidades");
+assert(oneWinCpDoubleClicks(1) === 1, "recovery 1 → 1 Dobrar");
+assert(oneWinCpStakeUnits(2) === 4, "recovery 2 → 4 unidades");
+assert(oneWinCpDoubleClicks(2) === 2, "recovery 2 → 2 Dobrar");
+assert(oneWinCpStakeUnits(8) === 256, "recovery 8 → 256 unidades");
+assert(oneWinCpDoubleClicks(8) === 8, "recovery 8 → 8 Dobrar");
 
 assert(classifyComboRound(17, "preto-impar") === "W", "17 preto ímpar vence Preto + Ímpar");
 assert(classifyComboRound(12, "preto-impar") === "L", "12 vermelho par perde Preto + Ímpar");
@@ -93,6 +103,8 @@ function placeAndSpin(
   assert(loss.tick.machine.combo === "preto-impar", "derrota mantém a entrada");
   assert(loss.tick.machine.recovery === 1, "derrota mantém a entrada e sobe gale");
   assert(loss.tick.machine.cycle?.recovery === 1, "próxima aposta sai em gale 1");
+  assert(oneWinCpStakeUnits(loss.tick.machine.recovery) === 2, "primeira perda dobra a stake");
+  assert(oneWinCpDoubleClicks(loss.tick.machine.recovery) === 1, "primeira perda clica Dobrar uma vez");
 }
 
 {
@@ -113,6 +125,7 @@ function placeAndSpin(
   assert(loss.tick.flash?.kind === "loss", "sem gale: 12 é derrota");
   assert(loss.tick.machine.recovery === 0, "modo sem gale não sobe a stake");
   assert(oneWinCpStakeUnits(loss.tick.machine.recovery) === 1, "modo sem gale fica na stake única");
+  assert(oneWinCpDoubleClicks(loss.tick.machine.recovery) === 0, "modo sem gale não clica Dobrar");
   assert(loss.tick.machine.combo === "preto-impar", "sem gale mantém a mesma entrada");
 }
 
@@ -124,6 +137,8 @@ function placeAndSpin(
   assert(win.tick.flash?.kind === "win", "vitória dos dois factores");
   assert(win.tick.stats.wins === 1, "vitória conta no placar");
   assert(win.tick.machine.recovery === 0, "vitória fecha o gale e volta à stake base");
+  assert(oneWinCpStakeUnits(win.tick.machine.recovery) === 1, "vitória volta a 1 unidade");
+  assert(oneWinCpDoubleClicks(win.tick.machine.recovery) === 0, "vitória volta a 0 Dobrar");
   assert(win.tick.machine.combo === "preto-impar", "após vitória a combinação continua");
 }
 
@@ -220,6 +235,13 @@ function placeAndSpin(
   assert(afterLoss?.flash?.kind === "loss", "motor: derrota");
   assert(afterLoss?.machine.combo === "preto-impar", "motor: derrota mantém entrada");
   assert(afterLoss?.recovery === 1, "motor: derrota sobe gale");
+  assert(oneWinCpStakeUnits(afterLoss?.recovery ?? -1) === 2, "motor: primeira perda → 2 unidades");
+  assert(oneWinCpDoubleClicks(afterLoss?.recovery ?? -1) === 1, "motor: primeira perda → 1 Dobrar");
+  engine.markBetPlaced();
+  const afterSecondLoss = engine.ingestSpin(12, "g3");
+  assert(afterSecondLoss?.recovery === 2, "motor: segunda perda sobe gale 2");
+  assert(oneWinCpStakeUnits(afterSecondLoss?.recovery ?? -1) === 4, "motor: gale 2 → 4 unidades");
+  assert(oneWinCpDoubleClicks(afterSecondLoss?.recovery ?? -1) === 2, "motor: gale 2 → 2 Dobrar");
 }
 
 {
@@ -232,6 +254,8 @@ function placeAndSpin(
   engine.markBetPlaced();
   const loss = engine.ingestSpin(12, "g2");
   assert(loss?.recovery === 0, "motor sem gale: derrota não sobe gale");
+  assert(oneWinCpStakeUnits(loss?.recovery ?? -1) === 1, "motor sem gale: continua 1 unidade depois da perda");
+  assert(oneWinCpDoubleClicks(loss?.recovery ?? -1) === 0, "motor sem gale: sem Dobrar depois da perda");
   engine.markBetPlaced();
   const zero = engine.ingestSpin(0, "g3");
   assert(zero?.flash?.kind === "loss", "motor: zero = derrota");

@@ -13,7 +13,8 @@ import type { DoisFatoresFactor } from "../src/lib/roulette/doisFatoresStrategy"
 
 export const ONEWIN_CP_MAX_RECOVERY = 8;
 export const ONEWIN_CP_BET_DELAY_MS = 6_000;
-export const ONEWIN_CP_STAKE_UNITS = [1, 1, 2, 4, 8, 16, 32, 64, 128] as const;
+/** Entrada 1u; cada gale dobra: 2, 4, 8, …, 256. Cliques em Dobrar = recovery. */
+export const ONEWIN_CP_STAKE_UNITS = [1, 2, 4, 8, 16, 32, 64, 128, 256] as const;
 
 export type OneWinCpComboId = "preto-impar" | "vermelho-par";
 export type OneWinCpCyclePhase = "awaiting_bet" | "awaiting_result";
@@ -228,8 +229,8 @@ export function oneWinCpStakeUnits(recovery: number): number {
 }
 
 export function oneWinCpDoubleClicks(recovery: number): number {
-  const units = oneWinCpStakeUnits(recovery);
-  return units <= 1 ? 0 : Math.round(Math.log2(units));
+  const idx = Math.min(Math.max(0, Math.floor(recovery)), ONEWIN_CP_STAKE_UNITS.length - 1);
+  return idx;
 }
 
 export function oneWinCpBetDelayMs(_recovery = 0, _immediate = false): number {
